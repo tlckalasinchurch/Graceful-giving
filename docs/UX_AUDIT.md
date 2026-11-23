@@ -1,3 +1,5 @@
+> **Superseded (2026-11-24).** Design tokens, components and migration plans now live in [`docs/design-system/`](design-system/FOUNDATION_AUDIT.md). This file is kept as history. Where it disagrees with `docs/design-system/`, the new documents win.
+
 # GRACEFUL GIVING — REAL-WORLD UX/UI & PRODUCT AUDIT (`docs/UX_AUDIT.md`)
 
 **Audit Date:** 2026-11-07  
