@@ -44,7 +44,13 @@ const GivingStation = lazy(() => import("./pages/GivingStation"));
 const Give = lazy(() => import("./pages/Give"));
 const GivingGuide = lazy(() => import("./pages/GivingGuide"));
 const Privacy = lazy(() => import("./pages/Privacy"));
-const ComponentShowcase = lazy(() => import("./pages/ComponentShowcase"));
+// Dev-only UI showcase. lazy() lives inside the DEV branch: a module-level
+// lazy() keeps the chunk (and its heavy deps) in the production build graph
+// even when the route is DEV-gated. Vite replaces import.meta.env.DEV with a
+// literal, so the dead branch is dropped in production builds.
+const ComponentShowcase = import.meta.env.DEV
+  ? lazy(() => import("./pages/ComponentShowcase"))
+  : null;
 
 /** Routes reachable without a session. Everything else needs one. */
 const PUBLIC_PATHS = [
@@ -426,7 +432,7 @@ function Router() {
 
       {/* Dev UI showcase (incl. adapted ObsidianUI components) — dev builds
           only; statically stripped from production bundles. */}
-      {import.meta.env.DEV && (
+      {import.meta.env.DEV && ComponentShowcase && (
         <Route path="/ui-showcase" component={ComponentShowcase} />
       )}
 
