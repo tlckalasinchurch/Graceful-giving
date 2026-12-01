@@ -442,7 +442,7 @@ beforeAll(() => {
 
 /**
  * The database's own CHECK (finance_accounts_balance_nonneg), reached with raw
- * SQL that skips the app guard. Needs migration 0005 applied to the test
+ * SQL that skips the app guard. Needs migration 0006 applied to the test
  * database (`pnpm db:migrate`).
  */
 describeDb("the database refuses a negative fund balance on its own", () => {

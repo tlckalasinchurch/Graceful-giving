@@ -40,8 +40,15 @@
     {
       "idx": 5,
       "version": "7",
-      "when": 1795491033882,
-      "tag": "0005_finance_balance_nonneg",
+      "when": 1795531702900,
+      "tag": "0005_giving_submissions",
+      "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1796142059706,
+      "tag": "0006_finance_balance_nonneg",
       "breakpoints": true
     }
   ]

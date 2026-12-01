@@ -276,7 +276,7 @@ describe("the non-negative fund balance constraint", () => {
     const pg = await newDb();
     await migrate(drizzle(pg), { migrationsFolder: folder });
     const sqlText = readFileSync(
-      join(folder, "0005_finance_balance_nonneg.sql"),
+      join(folder, "0006_finance_balance_nonneg.sql"),
       "utf8"
     );
     await pg.exec(

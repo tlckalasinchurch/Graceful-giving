@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const submitSlip = vi.fn();
 const submitWithoutSlip = vi.fn();
 const readSlip = vi.fn();
+const createBatch = vi.fn();
 const savePoster = vi.fn();
 // What church.stationPoster returns. Undefined means still loading.
 let posterData: Record<string, string> | undefined;
@@ -83,6 +84,9 @@ vi.mock("@/lib/trpc", () => ({
       create: {
         useMutation: () => ({ mutateAsync: vi.fn(), isPending: false }),
       },
+      createBatch: {
+        useMutation: () => ({ mutateAsync: createBatch, isPending: false }),
+      },
     },
   },
 }));
@@ -105,17 +109,28 @@ const png = () =>
 
 /** Gets a signed-in member to step 3 with a slip attached. */
 async function goToConfirm() {
-  fireEvent.click(screen.getByRole("button", { name: /^ถวายทรัพย์ - / }));
+  fireEvent.click(screen.getByRole("button", { name: "เริ่มถวาย" }));
   await pickLand();
   const input = await screen.findByLabelText("รูปสลิปการโอน");
   fireEvent.change(input, { target: { files: [png()] } });
   await screen.findByAltText("สลิปที่แนบ");
+  // Back to the default "not yet" view: an attached slip keeps the form open.
+  fireEvent.click(screen.getByRole("button", { name: "ยังไม่ได้โอน" }));
 }
 
-/** Step 2: tap the land chip (usual amount 1,000), then go to the summary. */
+/** Step 3: the donor says they have paid, which opens the send form. */
+async function markPaid() {
+  fireEvent.click(await screen.findByRole("button", { name: "โอนแล้ว" }));
+}
+
+/** Step 2: tap the land chip, type 1,000, go to the summary and say it is paid. */
 async function pickLand() {
   fireEvent.click(await screen.findByRole("button", { name: "ที่ดิน" }));
+  fireEvent.change(screen.getByLabelText("ยอด ที่ดิน"), {
+    target: { value: "1000" },
+  });
   fireEvent.click(screen.getByRole("button", { name: "ดูสรุปการถวาย" }));
+  await markPaid();
 }
 
 beforeEach(() => {
@@ -139,6 +154,141 @@ beforeEach(() => {
   };
 });
 
+describe("GivingStation for staff who record straight to the ledger", () => {
+  beforeEach(() => {
+    // jsdom has no scrollIntoView; the error banner scrolls itself into view.
+    Element.prototype.scrollIntoView = vi.fn();
+  });
+
+  /**
+   * Opens the summary as a treasurer with one category (land, usual 1,000).
+   * Staff cannot save several categories straight to the ledger: the checklist
+   * blocks it and points to a slip, so the ledger path carries one line.
+   */
+  async function oneCategoryToSummary() {
+    authUser = treasurer;
+    render(<GivingStation />);
+    fireEvent.click(screen.getByRole("button", { name: "เริ่มถวาย" }));
+    await pickLand();
+  }
+
+  it("saves the gift in one request, as a transfer dated now", async () => {
+    createBatch.mockResolvedValue({ ids: [1, 2], replayed: false });
+    await oneCategoryToSummary();
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: "บันทึกรายการถวายเข้าบัญชี" })
+    );
+
+    await waitFor(() => expect(createBatch).toHaveBeenCalledTimes(1));
+    const sent = createBatch.mock.calls[0][0];
+    expect(sent.lines).toEqual([{ category: "land", amount: 1000 }]);
+    expect(sent.fundId).toBe(1);
+    expect(sent.method).toBe("transfer");
+    expect(sent.receiptDate).toBeInstanceOf(Date);
+    expect(typeof sent.submissionKey).toBe("string");
+    expect(sent.submissionKey.length).toBeGreaterThanOrEqual(8);
+  });
+
+  it("sends the same key again when the save failed and the user retries", async () => {
+    createBatch
+      .mockRejectedValueOnce(new Error("network"))
+      .mockResolvedValueOnce({ ids: [1, 2], replayed: false });
+    await oneCategoryToSummary();
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: "บันทึกรายการถวายเข้าบัญชี" })
+    );
+    await waitFor(() => expect(createBatch).toHaveBeenCalledTimes(1));
+    fireEvent.click(
+      await screen.findByRole("button", { name: /ลองส่งใหม่อีกครั้ง/ })
+    );
+    await waitFor(() => expect(createBatch).toHaveBeenCalledTimes(2));
+
+    expect(createBatch.mock.calls[1][0].submissionKey).toBe(
+      createBatch.mock.calls[0][0].submissionKey
+    );
+  });
+});
+
+describe("GivingStation wording", () => {
+  it("names the four steps in Thai and marks the one the person is on", async () => {
+    render(<GivingStation />);
+    const steps = screen.getByRole("list", { name: "ขั้นตอนการถวาย" });
+    expect(steps.textContent).toContain("เริ่มถวาย");
+    expect(steps.textContent).toContain("เลือกประเภทและยอด");
+    expect(steps.textContent).toContain("โอนเงินและส่งสลิป");
+    expect(steps.textContent).toContain("ผลการส่ง");
+    expect(steps.querySelector('[aria-current="step"]')?.textContent).toContain(
+      "เริ่มถวาย"
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "เริ่มถวาย" }));
+    await screen.findByRole("button", { name: "ที่ดิน" });
+    expect(steps.querySelector('[aria-current="step"]')?.textContent).toContain(
+      "เลือกประเภทและยอด"
+    );
+  });
+
+  it("states which fund the gift goes to before the summary", async () => {
+    render(<GivingStation />);
+    fireEvent.click(screen.getByRole("button", { name: "เริ่มถวาย" }));
+    await screen.findByRole("button", { name: "ที่ดิน" });
+    expect(screen.getByText(/เงินถวายจะเข้า/).textContent).toContain(
+      "กองทุนทั่วไป"
+    );
+  });
+
+  it("uses no English product terms or competing step numbers for staff", () => {
+    authUser = treasurer;
+    const { container } = render(<GivingStation />);
+    const text = container.textContent ?? "";
+    expect(text).not.toContain("Mobile Flow");
+    expect(text).not.toContain("Sanctuary");
+    expect(text).toContain("หน้าถวายบนมือถือ");
+    expect(text).toContain("โปสเตอร์ป้าย QR ติดหน้าห้อง");
+  });
+});
+
+describe("GivingStation failed send", () => {
+  beforeEach(() => {
+    Element.prototype.scrollIntoView = vi.fn();
+  });
+
+  it("tells staff the gift was not saved and that a retry will not save it twice", async () => {
+    authUser = treasurer;
+    createBatch.mockRejectedValue(new Error("Failed to fetch"));
+    render(<GivingStation />);
+    fireEvent.click(screen.getByRole("button", { name: "เริ่มถวาย" }));
+    await pickLand();
+    fireEvent.click(
+      await screen.findByRole("button", { name: "บันทึกรายการถวายเข้าบัญชี" })
+    );
+
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("ยังไม่ได้บันทึกรายการถวายเข้าบัญชี");
+    expect(alert.textContent).toContain("เชื่อมต่อเซิร์ฟเวอร์ไม่ได้");
+    expect(alert.textContent).toContain("ระบบจะไม่บันทึกซ้ำ");
+  });
+
+  it("gives a member who sent without a slip plain retry advice", async () => {
+    submitWithoutSlip.mockRejectedValue(new Error("Failed to fetch"));
+    render(<GivingStation />);
+    fireEvent.click(screen.getByRole("button", { name: "เริ่มถวาย" }));
+    await pickLand();
+    fireEvent.change(await screen.findByLabelText(/ชื่อผู้ถวาย/), {
+      target: { value: "สมชาย ใจดี" },
+    });
+    fireEvent.click(
+      await screen.findByRole("button", { name: "ส่งให้เหรัญญิกตรวจสอบ" })
+    );
+
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("ส่งรายการไม่สำเร็จ");
+    expect(alert.textContent).toContain("แจ้งเจ้าหน้าที่");
+  });
+});
+
 describe("GivingStation for an ordinary member", () => {
   it("shows the giving flow in the plain frame, with no app menu or poster tab", () => {
     render(<GivingStation />);
@@ -159,7 +309,7 @@ describe("GivingStation for an ordinary member", () => {
       },
     });
     render(<GivingStation />);
-    fireEvent.click(screen.getByRole("button", { name: /^ถวายทรัพย์ - / }));
+    fireEvent.click(screen.getByRole("button", { name: "เริ่มถวาย" }));
     await pickLand();
     fireEvent.click(
       await screen.findByRole("button", { name: "ส่งให้เหรัญญิกตรวจสอบ" })
@@ -179,7 +329,7 @@ describe("GivingStation for an ordinary member", () => {
 
   it("blocks a send without a slip when the name is missing", async () => {
     render(<GivingStation />);
-    fireEvent.click(screen.getByRole("button", { name: /^ถวายทรัพย์ - / }));
+    fireEvent.click(screen.getByRole("button", { name: "เริ่มถวาย" }));
     await pickLand();
     fireEvent.change(await screen.findByLabelText(/ชื่อผู้ถวาย/), {
       target: { value: " " },
@@ -191,7 +341,7 @@ describe("GivingStation for an ordinary member", () => {
 
   it("blocks a send without a slip when the transfer date is in the future", async () => {
     render(<GivingStation />);
-    fireEvent.click(screen.getByRole("button", { name: /^ถวายทรัพย์ - / }));
+    fireEvent.click(screen.getByRole("button", { name: "เริ่มถวาย" }));
     await pickLand();
     fireEvent.change(await screen.findByLabelText(/วันที่โอนเงิน/), {
       target: { value: "2999-01-01" },
@@ -208,7 +358,7 @@ describe("GivingStation for an ordinary member", () => {
       check: { state: "in_review", message: "รอตรวจ", slipAmount: null },
     });
     render(<GivingStation />);
-    fireEvent.click(screen.getByRole("button", { name: /^ถวายทรัพย์ - / }));
+    fireEvent.click(screen.getByRole("button", { name: "เริ่มถวาย" }));
     fireEvent.click(await screen.findByRole("button", { name: "ที่ดิน" }));
     fireEvent.click(screen.getByRole("button", { name: "พันธกิจ" }));
     fireEvent.change(screen.getByLabelText("ยอด ที่ดิน"), {
@@ -222,6 +372,7 @@ describe("GivingStation for an ordinary member", () => {
       screen.getByRole("status", { name: "ยอดรวมที่ต้องโอน" }).textContent
     ).toContain("1,000.00 บาท");
     fireEvent.click(screen.getByRole("button", { name: "ดูสรุปการถวาย" }));
+    await markPaid();
 
     fireEvent.click(
       await screen.findByRole("button", { name: "ส่งให้เหรัญญิกตรวจสอบ" })
@@ -245,7 +396,7 @@ describe("GivingStation for an ordinary member", () => {
       check: { state: "verified", message: "ตรงกัน", slipAmount: null },
     });
     render(<GivingStation />);
-    fireEvent.click(screen.getByRole("button", { name: /^ถวายทรัพย์ - / }));
+    fireEvent.click(screen.getByRole("button", { name: "เริ่มถวาย" }));
     fireEvent.click(await screen.findByRole("button", { name: "ที่ดิน" }));
     fireEvent.click(screen.getByRole("button", { name: "พันธกิจ" }));
     fireEvent.change(screen.getByLabelText("ยอด ที่ดิน"), {
@@ -255,6 +406,7 @@ describe("GivingStation for an ordinary member", () => {
       target: { value: "300" },
     });
     fireEvent.click(screen.getByRole("button", { name: "ดูสรุปการถวาย" }));
+    await markPaid();
     fireEvent.change(await screen.findByLabelText("รูปสลิปการโอน"), {
       target: { files: [png()] },
     });
@@ -276,13 +428,13 @@ describe("GivingStation for an ordinary member", () => {
     });
   });
 
-  it("starts with the usual amount of a tapped category, and a quick amount replaces it", async () => {
+  it("starts a tapped category with no amount, and a quick amount fills it", async () => {
     render(<GivingStation />);
-    fireEvent.click(screen.getByRole("button", { name: /^ถวายทรัพย์ - / }));
+    fireEvent.click(screen.getByRole("button", { name: "เริ่มถวาย" }));
     fireEvent.click(await screen.findByRole("button", { name: "ที่ดิน" }));
     expect(
       (screen.getByLabelText("ยอด ที่ดิน") as HTMLInputElement).value
-    ).toBe("1000");
+    ).toBe("");
     fireEvent.click(screen.getByRole("button", { name: "ที่ดิน 3,000 บาท" }));
     expect(
       (screen.getByLabelText("ยอด ที่ดิน") as HTMLInputElement).value
@@ -294,7 +446,7 @@ describe("GivingStation for an ordinary member", () => {
 
   it("removes a category when it is tapped again, and cannot continue with none", async () => {
     render(<GivingStation />);
-    fireEvent.click(screen.getByRole("button", { name: /^ถวายทรัพย์ - / }));
+    fireEvent.click(screen.getByRole("button", { name: "เริ่มถวาย" }));
     const chip = await screen.findByRole("button", { name: "ที่ดิน" });
     fireEvent.click(chip);
     fireEvent.click(screen.getByRole("button", { name: /ที่ดิน$/ }));
@@ -310,7 +462,7 @@ describe("GivingStation for an ordinary member", () => {
 
   it("cannot continue while an amount is empty or zero", async () => {
     render(<GivingStation />);
-    fireEvent.click(screen.getByRole("button", { name: /^ถวายทรัพย์ - / }));
+    fireEvent.click(screen.getByRole("button", { name: "เริ่มถวาย" }));
     fireEvent.click(await screen.findByRole("button", { name: "ที่ดิน" }));
     for (const value of ["", "0", "-5"]) {
       fireEvent.change(screen.getByLabelText("ยอด ที่ดิน"), {
@@ -358,7 +510,7 @@ describe("GivingStation for an ordinary member", () => {
       bank: null,
     });
     render(<GivingStation />);
-    fireEvent.click(screen.getByRole("button", { name: /^ถวายทรัพย์ - / }));
+    fireEvent.click(screen.getByRole("button", { name: "เริ่มถวาย" }));
     await pickLand();
     fireEvent.change(await screen.findByLabelText(/ชื่อผู้ถวาย/), {
       target: { value: "สมศรี ใจดี" },
@@ -405,10 +557,17 @@ describe("GivingStation for an ordinary member", () => {
       bank: null,
     });
     render(<GivingStation />);
-    fireEvent.click(screen.getByRole("button", { name: /^ถวายทรัพย์ - / }));
+    fireEvent.click(screen.getByRole("button", { name: "เริ่มถวาย" }));
     fireEvent.click(await screen.findByRole("button", { name: "ที่ดิน" }));
     fireEvent.click(screen.getByRole("button", { name: "พันธกิจ" }));
+    fireEvent.change(screen.getByLabelText("ยอด ที่ดิน"), {
+      target: { value: "1000" },
+    });
+    fireEvent.change(screen.getByLabelText("ยอด พันธกิจ"), {
+      target: { value: "500" },
+    });
     fireEvent.click(screen.getByRole("button", { name: "ดูสรุปการถวาย" }));
+    await markPaid();
     fireEvent.change(await screen.findByLabelText("รูปสลิปการโอน"), {
       target: { files: [png()] },
     });
@@ -421,7 +580,7 @@ describe("GivingStation for an ordinary member", () => {
 
   it("lets the donor take the slip photo with the camera", async () => {
     render(<GivingStation />);
-    fireEvent.click(screen.getByRole("button", { name: /^ถวายทรัพย์ - / }));
+    fireEvent.click(screen.getByRole("button", { name: "เริ่มถวาย" }));
     await pickLand();
     const camera = (await screen.findByLabelText(
       "ถ่ายรูปสลิปด้วยกล้อง"
@@ -570,7 +729,7 @@ describe("GivingStation step 3: paid or not yet", () => {
 
   it("has no countdown on step 3, where the donor may be paying", async () => {
     render(<GivingStation />);
-    fireEvent.click(screen.getByRole("button", { name: /^ถวายทรัพย์ - / }));
+    fireEvent.click(screen.getByRole("button", { name: "เริ่มถวาย" }));
     await pickLand();
     await screen.findByRole("region", { name: "สถานะการโอนเงิน" });
     expect(screen.queryByRole("timer")).toBeNull();
@@ -580,7 +739,7 @@ describe("GivingStation step 3: paid or not yet", () => {
 describe("GivingStation check before every send", () => {
   it("lists what will be sent, and switches to the slip route when a slip is attached", async () => {
     render(<GivingStation />);
-    fireEvent.click(screen.getByRole("button", { name: /^ถวายทรัพย์ - / }));
+    fireEvent.click(screen.getByRole("button", { name: "เริ่มถวาย" }));
     await pickLand();
     const list = await screen.findByRole("region", {
       name: "ตรวจรายการก่อนส่ง",
@@ -644,7 +803,8 @@ describe("GivingStation after a page reload", () => {
     first.unmount();
     // The page reloads, for example when the donor returns from a bank app.
     render(<GivingStation />);
-    // The slip image is not kept, so the page asks again for the details.
+    // The slip image is not kept: the donor says they paid, then the form asks again.
+    await markPaid();
     expect(
       await screen.findByRole("button", { name: "ส่งให้เหรัญญิกตรวจสอบ" })
     ).toBeTruthy();
@@ -657,7 +817,7 @@ describe("GivingStation after a page reload", () => {
     first.unmount();
     authUser = { ...member, id: 99 };
     render(<GivingStation />);
-    expect(screen.getByRole("button", { name: /^ถวายทรัพย์ - / })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "เริ่มถวาย" })).toBeTruthy();
   });
 });
 

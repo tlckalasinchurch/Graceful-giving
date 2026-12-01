@@ -45,6 +45,7 @@ import {
   getFinancialReportSummary,
   getFinancialSummary,
   getMonthlyStats,
+  createOfferingsBatch,
   getOfferingById,
   getOfferingsSummary,
   listOfferingsPaged,
@@ -130,7 +131,7 @@ import {
   listMyManualSlips,
   rescanLineSlip,
 } from "./db";
-import { runWorkerBatch } from "./line/processWorker";
+import { drainWorkerWithin, runWorkerBatch } from "./line/processWorker";
 import { buildPromptPayPayload, parsePromptPayId } from "@shared/promptpay";
 import { parseStationPoster, stationPosterSchema } from "@shared/stationPoster";
 import { decodeSlipImage, SlipImageError } from "./line/slipImage";
@@ -166,6 +167,9 @@ import { BANK_RECORD_TYPES, canTransition, isEditable } from "@shared/counting";
 import {
   EXPENSE_CATEGORY_IDS,
   OFFERING_CATEGORY_IDS,
+  expenseCategoryLabel,
+  offeringCategoryLabel,
+  paymentMethodLabel,
 } from "@shared/categories";
 
 // ─── Permission helpers ────────────────────────────────────────────────────────
@@ -512,6 +516,9 @@ function assertNotPosted(status: CountingStatus) {
   }
 }
 
+const REQUESTER_CANNOT_SIGN_MESSAGE =
+  "ผู้ขอเบิกไม่สามารถเป็นผู้ลงนามอนุมัติคำขอของตนเองได้ กรุณาให้ผู้มีสิทธิ์ท่านอื่นเป็นผู้ดำเนินการ";
+
 function assertCanCount(user: User) {
   if (!canCountOfferings(user)) {
     throw new TRPCError({
@@ -519,6 +526,15 @@ function assertCanCount(user: User) {
       message: "คุณไม่มีสิทธิ์บันทึกการนับเงินถวาย",
     });
   }
+}
+
+/** A counter reached for a round the finance team has already verified. */
+function verifiedLockedError() {
+  return new TRPCError({
+    code: "FORBIDDEN",
+    message:
+      "รอบนี้ตรวจสอบแล้ว เฉพาะเหรัญญิกหรือผู้ดูแลระบบเท่านั้นที่ลบหรือล้างข้อมูลได้",
+  });
 }
 
 function assertCanVerify(user: User) {
@@ -553,25 +569,6 @@ export function redactChurchProfile<
 
 /** How long a donor waits for the slip reading before it falls back to the queue. */
 const SLIP_CHECK_WAIT_MS = 8000;
-
-/** Runs the slip worker, but gives up waiting after `ms`. Never throws. */
-async function drainWorkerWithin(ms: number): Promise<void> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const timeout = new Promise<void>(resolve => {
-    timer = setTimeout(resolve, ms);
-  });
-  try {
-    await Promise.race([
-      runWorkerBatch().then(
-        () => undefined,
-        err => console.warn("[submitSlip] Worker error:", err)
-      ),
-      timeout,
-    ]);
-  } finally {
-    clearTimeout(timer);
-  }
-}
 
 /**
  * Tells every finance user a new entry waits for review. A failed
@@ -1149,6 +1146,61 @@ export const appRouter = router({
         );
         return { id };
       }),
+    /**
+     * Saves a split gift (one line per category) all together or not at all.
+     * `submissionKey` makes a retry safe: the same key returns the offerings
+     * the first request saved instead of saving them again.
+     */
+    createBatch: financeProcedure
+      .input(
+        z.object({
+          submissionKey: z.string().trim().min(8).max(64),
+          fundId: z.number().int().positive(),
+          lines: z
+            .array(
+              z.object({
+                category: offeringCategory,
+                amount: z.number().positive().max(MAX_GIVING_AMOUNT),
+              })
+            )
+            .min(1)
+            .max(OFFERING_CATEGORY_IDS.length),
+          donorName: z.string().trim().max(120).optional(),
+          donorMemberId: z.number().int().positive().nullable().optional(),
+          receiptDate: z.coerce.date().optional(),
+          method: paymentMethod.default("cash"),
+          notes: z.string().trim().max(500).optional(),
+        })
+      )
+      .mutation(async ({ ctx, input }) => {
+        await assertActiveFund(input.fundId);
+        const result = await createOfferingsBatch(
+          {
+            submissionKey: input.submissionKey,
+            fundId: input.fundId,
+            lines: input.lines,
+            donorName: input.donorName ?? null,
+            donorMemberId: input.donorMemberId ?? null,
+            receiptDate: input.receiptDate ?? new Date(),
+            method: input.method,
+            notes: input.notes ?? null,
+          },
+          ctx.user.id
+        ).catch(rethrowLedgerError);
+        if (!result.replayed) {
+          const total = input.lines.reduce((sum, l) => sum + l.amount, 0);
+          await notifyNonFatal("offerings.createBatch", result.ids[0], () =>
+            createNotification({
+              userId: ctx.user.id,
+              type: "finance_created",
+              title: "บันทึกรายการการเงินแล้ว",
+              description: `บันทึก ${total.toLocaleString()} บาทเรียบร้อยแล้ว`,
+              link: null,
+            })
+          );
+        }
+        return { ids: result.ids, replayed: result.replayed };
+      }),
     update: financeProcedure
       .input(
         z.object({
@@ -1624,6 +1676,14 @@ export const appRouter = router({
         })
       )
       .mutation(async ({ ctx, input }) => {
+        // The bank needs the required signer on every request, and nobody signs
+        // their own request, so a request from that person could never be paid.
+        if ((await isBankSigner(ctx.user.id))?.isRequired) {
+          throw new TRPCError({
+            code: "FORBIDDEN",
+            message: REQUESTER_CANNOT_SIGN_MESSAGE,
+          });
+        }
         if (input.fundId !== undefined) await assertActiveFund(input.fundId);
         const id = await createWithdrawalRequest({
           amount: input.amount.toFixed(2),
@@ -1661,6 +1721,20 @@ export const appRouter = router({
           throw new TRPCError({
             code: "FORBIDDEN",
             message: "เฉพาะผู้มีอำนาจลงนามในบัญชีธนาคาร",
+          });
+        }
+        // requestedBy never changes, so this read needs no lock.
+        const request = await getWithdrawalRequestBasic(
+          input.id,
+          DEFAULT_CHURCH_ID
+        );
+        if (!request) {
+          throw new TRPCError({ code: "NOT_FOUND", message: "ไม่พบคำขอเบิก" });
+        }
+        if (request.requestedBy === ctx.user.id) {
+          throw new TRPCError({
+            code: "FORBIDDEN",
+            message: REQUESTER_CANNOT_SIGN_MESSAGE,
           });
         }
         try {
@@ -2049,10 +2123,12 @@ export const appRouter = router({
           [
             r.date,
             r.type === "income" ? "รายรับ" : "รายจ่าย",
-            r.category,
+            r.type === "income"
+              ? offeringCategoryLabel(r.category)
+              : expenseCategoryLabel(r.category),
             r.description,
             r.amount.toFixed(2),
-            r.method ?? "-",
+            r.method ? paymentMethodLabel(r.method) : "-",
           ]
             .map(csvCell)
             .join(",")
@@ -2969,8 +3045,11 @@ export const appRouter = router({
               "ไม่สามารถลบรอบที่ลงบัญชีหรือปิดรอบแล้วได้ เพื่อความถูกต้องของระบบบัญชี",
           });
         }
-        const res = await deleteCountingSession(input.id);
+        const res = await deleteCountingSession(input.id, {
+          canTouchVerified: canVerifyCount(ctx.user),
+        });
         if (!res.success) {
+          if (res.reason === "VERIFIED_LOCKED") throw verifiedLockedError();
           throw new TRPCError({
             code: res.reason === "NOT_FOUND" ? "NOT_FOUND" : "BAD_REQUEST",
             message:
@@ -3008,8 +3087,11 @@ export const appRouter = router({
               "ไม่สามารถรีเซ็ตรอบที่ลงบัญชีหรือปิดรอบแล้วได้ เพื่อความถูกต้องของระบบบัญชี",
           });
         }
-        const res = await resetCountingSession(input.id);
+        const res = await resetCountingSession(input.id, {
+          canTouchVerified: canVerifyCount(ctx.user),
+        });
         if (!res.success) {
+          if (res.reason === "VERIFIED_LOCKED") throw verifiedLockedError();
           throw new TRPCError({
             code: res.reason === "NOT_FOUND" ? "NOT_FOUND" : "BAD_REQUEST",
             message:

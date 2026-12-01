@@ -1,5 +1,5 @@
 {
-  "id": "9bcf3e60-bda6-48f8-b6a8-021e16ed5fb8",
+  "id": "60b9791d-e68c-4132-b589-09432945bdf5",
   "prevId": "fba00f39-b1b2-4e0d-a1f9-763bf722ddc4",
   "version": "7",
   "dialect": "postgresql",
@@ -1150,12 +1150,85 @@
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "policies": {},
-      "checkConstraints": {
-        "finance_accounts_balance_nonneg": {
-          "name": "finance_accounts_balance_nonneg",
-          "value": "\"finance_accounts\".\"balance\" >= 0"
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.giving_submissions": {
+      "name": "giving_submissions",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "serial",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "churchId": {
+          "name": "churchId",
+          "type": "varchar(64)",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "submissionKey": {
+          "name": "submissionKey",
+          "type": "varchar(64)",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "userId": {
+          "name": "userId",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "fingerprint": {
+          "name": "fingerprint",
+          "type": "varchar(64)",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "offeringIds": {
+          "name": "offeringIds",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "createdAt": {
+          "name": "createdAt",
+          "type": "timestamp",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
         }
       },
+      "indexes": {
+        "giving_submissions_key_uniq": {
+          "name": "giving_submissions_key_uniq",
+          "columns": [
+            {
+              "expression": "churchId",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "submissionKey",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
       "isRLSEnabled": false
     },
     "public.line_processing_jobs": {
