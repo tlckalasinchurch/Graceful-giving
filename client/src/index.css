@@ -1,4 +1,3 @@
-@import url("https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Thai:wght@400;500;600;700&family=Manrope:wght@400;500;600;700;800&family=Plus+Jakarta+Sans:wght@300;500;600;700;800&display=swap");
 @import "tailwindcss";
 @import "tw-animate-css";
 
@@ -101,7 +100,7 @@
   --color-input: var(--input);
   --color-ring: var(--ring);
 
-  /* Custom GraceBox Brand Colors (Semantic Tokens) */
+  /* Grace Giving brand colours (semantic tokens) */
   --color-brand-bg: var(--background);
   --color-brand-cream: var(--ink);
   --color-brand-sage: var(--income);
@@ -281,8 +280,8 @@
   --secondary-foreground: var(--ink);
   --muted: var(--paper-2);
   --muted-foreground: var(--ink-3);
-  --accent: var(--accent-lime);
-  --accent-foreground: var(--accent-lime-ink);
+  --accent: var(--tile-mint);
+  --accent-foreground: var(--tile-mint-ink);
   --destructive: var(--danger);
   --destructive-foreground: #ffffff;
   --border: var(--line);
@@ -340,14 +339,14 @@
   --secondary-foreground: var(--ink);
   --muted: var(--paper-2);
   --muted-foreground: var(--ink-3);
-  --accent: var(--accent-lime);
-  --accent-foreground: var(--accent-lime-ink);
+  --accent: var(--tile-mint);
+  --accent-foreground: var(--tile-mint-ink);
   --destructive-foreground: #ffffff;
 }
 
 .alpha-display {
   font-family: var(--font-display);
-  font-weight: 700;
+  font-weight: 600;
   letter-spacing: -0.02em;
   line-height: 1.18;
 }
@@ -427,11 +426,31 @@ body {
   color: var(--ink);
 }
 
-/* Amounts line up down a column and do not jitter while counting up. */
+/* Amounts line up down a column and do not jitter while counting up.
+   Normal spacing by default: tightened digits are hard to read at small
+   sizes, so only large figures (see the rule below) are drawn closer. */
 .money {
   font-variant-numeric: tabular-nums;
   font-feature-settings: "tnum";
-  letter-spacing: -0.02em;
+  letter-spacing: 0;
+}
+
+/* Large figures and headings only: a slight tightening that reads as one
+   figure. Small text keeps normal spacing. */
+:is(.money, .display):is(.text-2xl, .text-3xl, .text-4xl, .text-5xl) {
+  letter-spacing: -0.015em;
+}
+
+/* A confirmed or summed total, underlined twice the way a ledger closes a
+   column. Use it only on a total that is final; never on an amount still
+   being typed or awaiting review. */
+.ledger-total {
+  text-decoration-line: underline;
+  text-decoration-style: double;
+  text-decoration-thickness: 1px;
+  text-decoration-color: color-mix(in srgb, currentColor 55%, transparent);
+  text-decoration-skip-ink: none;
+  text-underline-offset: 0.22em;
 }
 
 button:focus-visible,
@@ -445,18 +464,15 @@ select:focus-visible {
 
 /* Grace Giving — design-system utilities ----------------------------------- */
 
-/* Quiet inline tag (sentence case, no heavy borders or shadows). */
+/* Quiet context line above a heading: plain text, no pill. */
 .eyebrow {
   display: inline-flex;
   align-items: center;
   gap: 0.4rem;
-  font-size: 0.8125rem;
+  font-size: 0.875rem;
   line-height: 1.3;
-  font-weight: 600;
-  color: var(--tile-mint-ink);
-  background-color: var(--tile-mint);
-  padding: 0.3rem 0.7rem;
-  border-radius: 999px;
+  font-weight: 500;
+  color: var(--ink-2);
 }
 
 /* Quiet context label inside the shared shell. */
@@ -498,8 +514,8 @@ select:focus-visible {
 /* Crisp display headings — 1.18 line-height prevents Thai vowel/tone clipping. */
 .display {
   font-family: var(--font-display);
-  font-weight: 700;
-  letter-spacing: -0.02em;
+  font-weight: 600;
+  letter-spacing: 0;
   line-height: 1.18;
   font-variant-numeric: lining-nums tabular-nums;
 }
@@ -548,7 +564,7 @@ select:focus-visible {
     justify-content: center;
     gap: 0.5rem;
     border-radius: var(--radius-xl);
-    font-weight: 700;
+    font-weight: 600;
     text-align: center;
   }
   .btn-primary > svg,
