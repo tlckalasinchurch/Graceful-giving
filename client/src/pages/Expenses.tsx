@@ -419,16 +419,18 @@ export default function Expenses() {
         ) : (
           <div className="space-y-4">
             <div
-              className={`bento-card-static overflow-hidden transition-opacity ${isUpdating ? "opacity-60" : ""}`}
+              // `overflow-clip` rounds the corners like `overflow-hidden`, but it does
+              // not make a scroll container, so the table header can stick.
+              className={`bento-card-static overflow-clip transition-opacity ${isUpdating ? "opacity-60" : ""}`}
               aria-busy={isUpdating}
             >
               {/* Desktop Table View */}
-              <div className="hidden md:block relative overflow-x-auto">
+              <div className="hidden md:block relative overflow-x-auto xl:overflow-x-clip">
                 <table className="w-full text-left text-sm text-ink">
                   <caption className="sr-only">
                     รายการรายจ่ายของคริสตจักร พร้อมสถานะและเอกสารประกอบ
                   </caption>
-                  <thead className="border-b border-line bg-paper-2 text-xs font-semibold text-ink">
+                  <thead className="border-b border-line bg-paper-2 text-xs font-semibold text-ink xl:sticky xl:top-0 xl:z-10">
                     <tr>
                       <th scope="col" className="py-3.5 px-5">
                         วันที่
@@ -464,15 +466,19 @@ export default function Expenses() {
                           </td>
                           <th
                             scope="row"
-                            className="max-w-sm py-3.5 px-5 text-left"
+                            className="w-full max-w-0 py-3.5 px-5 text-left"
                           >
                             <Link
                               href={`/transactions/expense-${e.id}`}
+                              title={e.description}
                               className="block truncate rounded-md font-medium text-ink underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-offset-2"
                             >
                               {e.description}
                             </Link>
-                            <p className="truncate text-xs font-medium text-ink-3">
+                            <p
+                              title={`${e.payee} · ${fundName(e.fundId)}`}
+                              className="truncate text-xs font-medium text-ink-3"
+                            >
                               {e.payee} · {fundName(e.fundId)}
                               {e.receiptRef !== "-" && (
                                 <span className="font-mono">

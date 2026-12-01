@@ -357,3 +357,48 @@ Critical = 0 เพราะไม่พบหลักฐานว่ายอ�
 **ยังไม่ทำ:** ข้อความเตือนในตัวเลือกสมาชิกของ NewOffering, CountingDetail, TransactionDetail, GivingInbox (รอการตัดสินใจ). การแก้ที่ต้นเหตุ: T-10 (Withdrawals), T-11 (Slip Inbox), T-12 (Members).
 
 **Test:** `client/src/pages/listCaps.test.tsx` (19) และ `server/list.caps.test.ts` (4). Test หน้าล้มเหลว 7 รายการเมื่อรันกับหน้าเดิม.
+
+## 13. T-17 — sticky header, long names, nested scroll (2026-12-01)
+
+### Method and limits of the evidence
+
+- Real Chromium (Playwright) opens the built client (`pnpm exec vite build`) at 375, 768, 1024, 1280 and 1440 px. Script: `scripts/verify-table-layout.cjs`. It is not a project dependency. Playwright must be installed on the machine.
+- Every `/api/trpc/*` call is answered by the script with a **synthetic test fixture** (20 rows per list; one row has a name of about 110 characters). No database, no production data, no login. The fixture is in the script and labelled.
+- The check measures the layout: computed `position`, header position after scrolling 600 px, row height, whether the amount column is inside its card, page overflow, computed `overflow-y`. It does not measure speed.
+- Chromium only. Safari and Firefox were not run. `overflow: clip` needs Chrome 90, Firefox 81 or Safari 16. In an older browser the card corners are not clipped and the header does not stick. The table still works.
+- Same script, same fixture: **before 41 passed and 26 failed. After 67 passed and 0 failed.**
+
+### Measured before and after
+
+| check                                                                   | before                                                     | after                                       |
+| ----------------------------------------------------------------------- | ---------------------------------------------------------- | ------------------------------------------- |
+| Header `position` at 1280 (Transactions, Expenses)                      | `static`                                                   | `sticky`                                    |
+| Header top after scrolling 600 px at 1280                               | −600 px (scrolled away)                                    | 0 px                                        |
+| Transactions row with a 110-character name, height at 1280 / 1024 / 768 | 298 / 860 / 629 px                                         | 87 / 87 / 84 px                             |
+| Expenses table at 1280 vs its card (long name)                          | 193 px wider than the card; amount column outside the card | fits (0 px)                                 |
+| Full name in a `title`                                                  | not present                                                | present                                     |
+| Phone feed (375): day heading sticks to the top                         | no (`tops: 0`)                                             | yes                                         |
+| Slip list at 375: `overflow-y`                                          | `auto` (nested scroll)                                     | `visible`                                   |
+| Slip list at 1280: `overflow-y`                                         | `auto`                                                     | `auto` (unchanged, beside the detail panel) |
+| Page scrolls sideways at any width                                      | no                                                         | no                                          |
+
+### What changed
+
+- `Transactions.tsx`, `Expenses.tsx`: the card uses `overflow-clip` instead of `overflow-hidden`. `overflow-hidden` makes a scroll container, which stops `position: sticky` from working, and it also stopped the existing phone day headings from sticking. The header sticks from `xl` (1280 px). The title column uses `w-full max-w-0` with `truncate`, and the full text is in `title`. Fund name (Transactions) is cut at 12 rem.
+- `GivingInbox.tsx`: the slip list has its own scroll only from `lg`.
+
+### Decision made while measuring
+
+The first version used `lg` (1024 px) for sticky. The browser check showed that the table is 106–159 px wider than its card at 1024 px, and `overflow-x: clip` would have hidden the right-hand columns (amount, status). The breakpoint moved to `xl`. Below it the table keeps `overflow-x: auto`.
+
+### Findings that remain
+
+- **F-25 (Medium, not fixed):** from 768 to 1279 px the Transactions table is wider than its card (159 px at 1024, 93 px at 768 in the fixture) and the Expenses table too (106 px and 41 px). The amount and status columns need a sideways scroll inside the card, and the header does not stick there. The fixture is synthetic, so the exact numbers will differ with real rows. A fix is a design choice (fewer columns or less padding below `xl`). It is not part of T-17.
+- `AdminManager.tsx` (two lists with `max-h-[380px] overflow-y-auto`) is unchanged. It was not decided.
+- Settings and Reports tables were not changed. They hold few rows.
+- The check does not cover Safari or Firefox, a real login, or a table with the real number of rows.
+
+### Tests
+
+- `client/src/pages/tableLayout.test.tsx` (6 tests): classes that make the layout work. All 6 fail on the old pages.
+- `scripts/verify-table-layout.cjs --assert`: 67 checks in the browser. Run it after a change to these tables.

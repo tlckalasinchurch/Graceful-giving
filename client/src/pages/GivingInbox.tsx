@@ -830,7 +830,9 @@ export default function GivingInbox() {
                 </button>
               </div>
             ) : (
-              <div className="space-y-2.5 max-h-[calc(100vh-280px)] overflow-y-auto pr-1">
+              // The list has its own scroll only on wide screens, where it sits
+              // beside the detail panel. On a phone the page scrolls.
+              <div className="space-y-2.5 lg:max-h-[calc(100vh-280px)] lg:overflow-y-auto lg:pr-1">
                 {filteredSlips.map(slip => {
                   const statusConf = STATUS_LABELS[slip.status] || {
                     text: slip.status,

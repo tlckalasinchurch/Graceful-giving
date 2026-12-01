@@ -412,16 +412,18 @@ export default function Transactions() {
         />
       ) : (
         <div
-          className={`bento-card-static overflow-hidden transition-opacity ${isUpdating ? "opacity-60" : ""}`}
+          // `overflow-clip` rounds the corners like `overflow-hidden`, but it does not
+          // make a scroll container, so the table header can stick to the page.
+          className={`bento-card-static overflow-clip transition-opacity ${isUpdating ? "opacity-60" : ""}`}
           aria-busy={isUpdating}
         >
           {/* DESKTOP TABLE VIEW (Hidden on Mobile) */}
-          <div className="hidden md:block relative overflow-x-auto">
+          <div className="hidden md:block relative overflow-x-auto xl:overflow-x-clip">
             <table className="w-full text-left text-xs sm:text-sm">
               <caption className="sr-only">
                 รายการธุรกรรมรับถวายและรายจ่ายของคริสตจักร
               </caption>
-              <thead className="border-b border-line bg-paper-2 text-xs font-semibold text-ink">
+              <thead className="border-b border-line bg-paper-2 text-xs font-semibold text-ink xl:sticky xl:top-0 xl:z-10">
                 <tr>
                   <th scope="col" className="p-4">
                     วันที่
@@ -452,15 +454,24 @@ export default function Transactions() {
                     <td className="p-4 text-ink-2 font-medium whitespace-nowrap">
                       {formatThaiDate(tx.date)}
                     </td>
-                    <th scope="row" className="p-4 font-medium text-ink">
+                    {/* `w-full max-w-0` lets this column take the room that is
+                        left and cut a long name with "…" instead of growing. */}
+                    <th
+                      scope="row"
+                      className="w-full max-w-0 p-4 text-left font-medium text-ink"
+                    >
                       <Link
                         href={`/transactions/${tx.id}`}
-                        className="rounded-md underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-offset-2"
+                        title={tx.title}
+                        className="block truncate rounded-md underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-offset-2"
                       >
                         {tx.title}
                       </Link>
                       {tx.donorOrPayee && (
-                        <p className="mt-0.5 text-xs font-medium text-ink-3">
+                        <p
+                          title={tx.donorOrPayee}
+                          className="mt-0.5 truncate text-xs font-medium text-ink-3"
+                        >
                           {tx.donorOrPayee}
                           {tx.reference && tx.reference !== "-"
                             ? ` · #${tx.reference}`
@@ -472,7 +483,12 @@ export default function Transactions() {
                       {tx.categoryLabel}
                     </td>
                     <td className="p-4 text-ink-2 font-medium">
-                      {tx.fundName}
+                      <div
+                        className="max-w-[12rem] truncate"
+                        title={tx.fundName}
+                      >
+                        {tx.fundName}
+                      </div>
                     </td>
                     <td className="p-4 text-right">
                       <MoneyDisplay
