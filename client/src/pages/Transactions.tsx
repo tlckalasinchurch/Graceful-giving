@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from "react";
+import { keepPreviousData } from "@tanstack/react-query";
 import { useDebouncedValue } from "@/hooks/useDebouncedValue";
 import { Link, useLocation } from "wouter";
 import { trpc, type RouterInputs, type RouterOutputs } from "@/lib/trpc";
@@ -99,6 +100,7 @@ export default function Transactions() {
     data: summaryData,
     isLoading: loadingSummary,
     isError: isSummaryError,
+    isPlaceholderData: summaryIsPlaceholder,
     error: summaryError,
   } = trpc.transactions.summary.useQuery(
     {
@@ -108,7 +110,7 @@ export default function Transactions() {
       type: typeFilter as any,
       search: search || undefined,
     },
-    { retry: false }
+    { retry: false, placeholderData: keepPreviousData }
   );
 
   // 2. Server-side Cursor Paginated Transactions
@@ -116,6 +118,7 @@ export default function Transactions() {
     data: pagedData,
     isLoading: loadingPaged,
     isError: isPagedError,
+    isPlaceholderData: pagedIsPlaceholder,
     error: pagedError,
     refetch,
   } = trpc.transactions.paged.useQuery(
@@ -128,15 +131,34 @@ export default function Transactions() {
       type: typeFilter as any,
       search: search || undefined,
     },
-    { retry: false }
+    { retry: false, placeholderData: keepPreviousData }
   );
 
-  const totalIncome = summaryData?.totalIncome ?? 0;
-  const totalExpense = summaryData?.totalExpense ?? 0;
-  const netTotal = summaryData?.netTotal ?? 0;
+  // A figure is shown only when it belongs to the filters on screen. While a
+  // new filter loads, the old rows stay (dimmed) but the totals show a dash.
+  const summaryReady =
+    summaryData !== undefined && !summaryIsPlaceholder && !isSummaryError;
+  const isUpdating = pagedIsPlaceholder || summaryIsPlaceholder;
+  const isFiltered =
+    search !== "" ||
+    typeFilter !== "all" ||
+    fundFilter !== "all" ||
+    periodFilter !== "all";
+  const clearFilters = () => {
+    setSearchTerm("");
+    setTypeFilter("all");
+    setFundFilter("all");
+    setPeriodFilter("all");
+  };
+
+  const totalIncome = summaryReady ? summaryData.totalIncome : null;
+  const totalExpense = summaryReady ? summaryData.totalExpense : null;
+  const netTotal = summaryReady ? summaryData.netTotal : null;
+  // Pagination keeps the last known count while updating (buttons are off).
   const totalCount = summaryData?.totalCount ?? 0;
-  const incomeCount = summaryData?.incomeCount ?? 0;
-  const expenseCount = summaryData?.expenseCount ?? 0;
+  const filterTotalCount = summaryReady ? summaryData.totalCount : undefined;
+  const incomeCount = summaryReady ? summaryData.incomeCount : null;
+  const expenseCount = summaryReady ? summaryData.expenseCount : null;
 
   const transactions = pagedData?.items ?? [];
   const hasMore = pagedData?.hasMore ?? false;
@@ -292,14 +314,20 @@ export default function Transactions() {
             label: `รายรับ (${periodRange.label})`,
             amount: totalIncome,
             type: "income" as const,
-            note: `${incomeCount.toLocaleString()} รายการ`,
+            note:
+              incomeCount === null
+                ? "—"
+                : `${incomeCount.toLocaleString()} รายการ`,
             tone: "income",
           },
           {
             label: `รายจ่าย (${periodRange.label})`,
             amount: totalExpense,
             type: "expense" as const,
-            note: `${expenseCount.toLocaleString()} รายการ`,
+            note:
+              expenseCount === null
+                ? "—"
+                : `${expenseCount.toLocaleString()} รายการ`,
             tone: "expense",
           },
           {
@@ -353,16 +381,16 @@ export default function Transactions() {
           searchValue={searchTerm}
           onSearchChange={setSearchTerm}
           filters={[
-            { id: "all", label: "ทั้งหมด", count: totalCount },
+            { id: "all", label: "ทั้งหมด", count: filterTotalCount },
             {
               id: "income",
               label: "รายรับ (ถวาย)",
-              count: incomeCount,
+              count: incomeCount ?? undefined,
             },
             {
               id: "expense",
               label: "รายจ่าย",
-              count: expenseCount,
+              count: expenseCount ?? undefined,
             },
           ]}
           activeFilter={typeFilter}
@@ -387,9 +415,14 @@ export default function Transactions() {
           description="ไม่พบรายการที่ตรงกับเงื่อนไขการค้นหา ลองเปลี่ยนช่วงเวลา คำค้นหา หรือเลือกหมวดหมู่อื่น"
           actionText={canCreate ? "บันทึกการถวายใหม่" : undefined}
           onAction={canCreate ? () => setLocation("/offerings/new") : undefined}
+          secondaryActionText={isFiltered ? "ล้างตัวกรอง" : undefined}
+          onSecondaryAction={isFiltered ? clearFilters : undefined}
         />
       ) : (
-        <div className="bento-card-static overflow-hidden">
+        <div
+          className={`bento-card-static overflow-hidden transition-opacity ${isUpdating ? "opacity-60" : ""}`}
+          aria-busy={isUpdating}
+        >
           {/* DESKTOP TABLE VIEW (Hidden on Mobile) */}
           <div className="hidden md:block relative overflow-x-auto">
             <table className="w-full text-left text-xs sm:text-sm">
@@ -514,6 +547,7 @@ export default function Transactions() {
             totalCount={totalCount}
             hasPrev={hasPrev}
             hasNext={hasMore}
+            loading={isUpdating}
             onPrev={prev}
             onNext={() => next(pagedData?.nextCursor)}
             className="border-t border-line bg-paper-2 p-4"

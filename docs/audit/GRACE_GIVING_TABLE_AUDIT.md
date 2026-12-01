@@ -239,3 +239,18 @@ Critical = 0 เพราะไม่พบหลักฐานว่ายอ�
 
 - รัน `pnpm install --frozen-lockfile` (สร้าง `node_modules` ในเครื่อง Cloud Session). ไม่แก้ `package.json` หรือ Lockfile.
 - ไม่มีการเขียนลง Database. มี Query อ่านอย่างเดียว 4 ครั้งไปยัง Supabase Production (นับแถว, Index, `EXPLAIN` ×1, รายการโปรเจกต์).
+
+## 9. Re-verification (2026-12-01, before implementation)
+
+ตรวจ Finding ทั้ง 21 ข้อกับ Source อีกครั้ง และอ่านไฟล์ที่ค้างอยู่ ผลคือ:
+
+- F-01, F-02, F-03, F-08, F-09: **ยืนยันซ้ำ** ใน `Transactions.tsx`, `Offerings.tsx`, `Expenses.tsx` (รูปแบบเดียวกันทั้ง 3 หน้า).
+- F-11: **ยืนยันเพิ่ม.** `Approvals.tsx:67-87` เรียก `withdrawals.list` แล้วกรองสถานะและนับจำนวนแท็บที่ Browser จากข้อมูล ≤50 แถว. ตัวเลขนับของแต่ละแท็บจึงนับเฉพาะ 50 รายการล่าสุด.
+- `Budgets.tsx:137` กรองที่ Browser ตามปีที่เลือก (`budgets.list({ year })`). ขนาดเล็ก ไม่ต้องแก้.
+- `Funds.tsx`, `BudgetDetail.tsx`, `CountingDetail.tsx`: Query เดียวต่อหน้า ไม่มีตารางแบ่งหน้า.
+
+**Finding ใหม่จากการตรวจซ้ำ:**
+
+- **F-22 (High, แก้แล้วใน Phase B):** `Expenses.tsx` การ์ด "หมวดที่ใช้จ่ายมากที่สุด" คำนวณจากแถวของหน้าปัจจุบัน (≤50) แต่ข้อความระบุ "ของรายจ่ายในช่วงที่เลือก". เมื่อมีรายจ่ายเกิน 1 หน้า เปอร์เซ็นต์และชื่อหมวดอาจไม่ตรงกับทั้งช่วง. แก้เฉพาะถ้อยคำเป็น "ในหน้านี้". ไม่เปลี่ยนการคำนวณ. (การคำนวณทั้งช่วงที่ DB เป็นงานแยก ต้องเพิ่ม Procedure.)
+- **F-23 (Medium):** `FundDetail.tsx:72-102` ใช้ `transactions.paged` พร้อมตัวจัดการ Cursor ของตัวเอง (`cursorHistory`) ไม่ใช้ `useCursorPagination`. เป็นตารางที่ 4 ที่ใช้ Server Pagination. ต้องรับ T-02 และ T-04 ด้วย.
+- **จำนวนรวมใหม่:** Critical 0, High 6, Medium 11, Low 6 = 23.

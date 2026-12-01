@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from "react";
+import { keepPreviousData } from "@tanstack/react-query";
 import { useDebouncedValue } from "@/hooks/useDebouncedValue";
 import { Link, useLocation } from "wouter";
 import { trpc, type RouterInputs, type RouterOutputs } from "@/lib/trpc";
@@ -106,6 +107,7 @@ export default function Expenses() {
     data: summaryData,
     isLoading: loadingSummary,
     isError: isSummaryError,
+    isPlaceholderData: summaryIsPlaceholder,
     error: summaryError,
   } = trpc.expenses.summary.useQuery(
     {
@@ -114,7 +116,7 @@ export default function Expenses() {
       category: categoryFilter !== "all" ? (categoryFilter as any) : undefined,
       search: search || undefined,
     },
-    { retry: false }
+    { retry: false, placeholderData: keepPreviousData }
   );
 
   // 2. Server-side Cursor Paginated Expenses
@@ -122,6 +124,7 @@ export default function Expenses() {
     data: pagedData,
     isLoading: loadingPaged,
     isError: isPagedError,
+    isPlaceholderData: pagedIsPlaceholder,
     error: pagedError,
     refetch,
   } = trpc.expenses.paged.useQuery(
@@ -133,11 +136,18 @@ export default function Expenses() {
       category: categoryFilter !== "all" ? (categoryFilter as any) : undefined,
       search: search || undefined,
     },
-    { retry: false }
+    { retry: false, placeholderData: keepPreviousData }
   );
 
-  const totalAmount = summaryData?.totalAmount ?? 0;
+  // A figure is shown only when it belongs to the filters on screen. While a
+  // new filter loads, the old rows stay (dimmed) but the totals show a dash.
+  const summaryReady =
+    summaryData !== undefined && !summaryIsPlaceholder && !isSummaryError;
+  const isUpdating = pagedIsPlaceholder || summaryIsPlaceholder;
+  const totalAmount = summaryReady ? summaryData.totalAmount : null;
+  // Pagination keeps the last known count while updating (buttons are off).
   const totalCount = summaryData?.totalCount ?? 0;
+  const readyCount = summaryReady ? summaryData.totalCount : null;
 
   const rawExpenses = pagedData?.items ?? [];
   const hasMore = pagedData?.hasMore ?? false;
@@ -249,6 +259,13 @@ export default function Expenses() {
 
   const isLoading = loadingSummary || loadingPaged;
   const isError = isSummaryError || isPagedError;
+  const isFiltered =
+    search !== "" || categoryFilter !== "all" || periodFilter !== "all";
+  const clearFilters = () => {
+    setSearchTerm("");
+    setCategoryFilter("all");
+    setPeriodFilter("all");
+  };
 
   return (
     <AppLayout
@@ -289,17 +306,21 @@ export default function Expenses() {
           <MetricCard
             label={`รวมรายจ่าย (${periodRange.label})`}
             icon={TrendingDown}
-            note={`${totalCount.toLocaleString()} รายการทั้งหมด`}
+            note={
+              readyCount === null
+                ? "—"
+                : `${readyCount.toLocaleString()} รายการทั้งหมด`
+            }
             tone="expense"
           >
             <MoneyDisplay amount={totalAmount} type="expense" size="lg" />
           </MetricCard>
           <MetricCard
-            label="หมวดที่ใช้จ่ายมากที่สุด"
+            label="หมวดที่ใช้จ่ายมากที่สุด (ในหน้านี้)"
             icon={Receipt}
             note={
               topCategory
-                ? `${topCategory.share.toFixed(0)}% ของรายจ่ายในช่วงที่เลือก`
+                ? `${topCategory.share.toFixed(0)}% ของรายจ่ายในหน้านี้`
                 : "ยังไม่มีข้อมูล"
             }
           >
@@ -391,10 +412,15 @@ export default function Expenses() {
             onAction={
               canCreate ? () => setLocation("/expenses/new") : undefined
             }
+            secondaryActionText={isFiltered ? "ล้างตัวกรอง" : undefined}
+            onSecondaryAction={isFiltered ? clearFilters : undefined}
           />
         ) : (
           <div className="space-y-4">
-            <div className="bento-card-static overflow-hidden">
+            <div
+              className={`bento-card-static overflow-hidden transition-opacity ${isUpdating ? "opacity-60" : ""}`}
+              aria-busy={isUpdating}
+            >
               {/* Desktop Table View */}
               <div className="hidden md:block relative overflow-x-auto">
                 <table className="w-full text-left text-sm text-ink">
@@ -596,7 +622,7 @@ export default function Expenses() {
               totalCount={totalCount}
               hasPrev={hasPrev}
               hasNext={hasMore}
-              loading={loadingPaged}
+              loading={isUpdating}
               onPrev={prev}
               onNext={() => next(pagedData?.nextCursor)}
               className="pt-2"

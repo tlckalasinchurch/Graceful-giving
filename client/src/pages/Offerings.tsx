@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from "react";
+import { keepPreviousData } from "@tanstack/react-query";
 import { useDebouncedValue } from "@/hooks/useDebouncedValue";
 import { useLocation } from "wouter";
 import { trpc, type RouterInputs } from "@/lib/trpc";
@@ -85,6 +86,7 @@ export default function Offerings() {
     data: summaryData,
     isLoading: loadingSummary,
     isError: isSummaryError,
+    isPlaceholderData: summaryIsPlaceholder,
     error: summaryError,
   } = trpc.offerings.summary.useQuery(
     {
@@ -93,7 +95,7 @@ export default function Offerings() {
       category: categoryFilter !== "all" ? (categoryFilter as any) : undefined,
       search: search || undefined,
     },
-    { retry: false }
+    { retry: false, placeholderData: keepPreviousData }
   );
 
   // 2. Server-side Cursor Paginated Offerings
@@ -101,6 +103,7 @@ export default function Offerings() {
     data: pagedData,
     isLoading: loadingPaged,
     isError: isPagedError,
+    isPlaceholderData: pagedIsPlaceholder,
     error: pagedError,
     refetch,
   } = trpc.offerings.paged.useQuery(
@@ -112,7 +115,7 @@ export default function Offerings() {
       category: categoryFilter !== "all" ? (categoryFilter as any) : undefined,
       search: search || undefined,
     },
-    { retry: false }
+    { retry: false, placeholderData: keepPreviousData }
   );
 
   const { data: accountsData } = trpc.finance.accounts.useQuery(undefined, {
@@ -124,8 +127,15 @@ export default function Offerings() {
     (id != null && (accountsData ?? []).find(a => a.id === id)?.name) ||
     "ไม่ระบุกองทุน";
 
-  const totalAmount = summaryData?.totalAmount ?? 0;
+  // A figure is shown only when it belongs to the filters on screen. While a
+  // new filter loads, the old rows stay (dimmed) but the totals show a dash.
+  const summaryReady =
+    summaryData !== undefined && !summaryIsPlaceholder && !isSummaryError;
+  const isUpdating = pagedIsPlaceholder || summaryIsPlaceholder;
+  const totalAmount = summaryReady ? summaryData.totalAmount : null;
+  // Pagination keeps the last known count while updating (buttons are off).
   const totalCount = summaryData?.totalCount ?? 0;
+  const readyCount = summaryReady ? summaryData.totalCount : null;
 
   const rawOfferings = pagedData?.items ?? [];
   const hasMore = pagedData?.hasMore ?? false;
@@ -148,10 +158,18 @@ export default function Offerings() {
   const isFiltered =
     search !== "" || categoryFilter !== "all" || periodFilter !== "all";
 
+  const clearFilters = () => {
+    setSearchTerm("");
+    setCategoryFilter("all");
+    setPeriodFilter("all");
+  };
+
   const bannerAmount = totalAmount;
+  const countText =
+    readyCount === null ? "—" : `${readyCount.toLocaleString()} รายการ`;
   const bannerLabel = isFiltered
-    ? `ยอดถวายรวมตามตัวกรอง (${periodRange.label}, ${totalCount.toLocaleString()} รายการ)`
-    : `ยอดถวายรวม (${periodRange.label}, ${totalCount.toLocaleString()} รายการ)`;
+    ? `ยอดถวายรวมตามตัวกรอง (${periodRange.label}, ${countText})`
+    : `ยอดถวายรวม (${periodRange.label}, ${countText})`;
 
   const exportCSV = async () => {
     try {
@@ -317,10 +335,15 @@ export default function Offerings() {
               ? () => setLocation("/offerings/new")
               : undefined
           }
+          secondaryActionText={isFiltered ? "ล้างตัวกรอง" : undefined}
+          onSecondaryAction={isFiltered ? clearFilters : undefined}
         />
       ) : (
         <div className="space-y-4">
-          <div className="bento-card-static divide-y divide-line overflow-hidden">
+          <div
+            className={`bento-card-static divide-y divide-line overflow-hidden transition-opacity ${isUpdating ? "opacity-60" : ""}`}
+            aria-busy={isUpdating}
+          >
             {offerings.map(o => (
               <div
                 key={o.id}
@@ -391,7 +414,7 @@ export default function Offerings() {
             totalCount={totalCount}
             hasPrev={hasPrev}
             hasNext={hasMore}
-            loading={loadingPaged}
+            loading={isUpdating}
             onPrev={prev}
             onNext={() => next(pagedData?.nextCursor)}
             className="pt-2"

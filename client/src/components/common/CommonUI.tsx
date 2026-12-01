@@ -47,8 +47,19 @@ export const EmptyState: React.FC<{
   description: string;
   actionText?: string;
   onAction?: () => void;
+  /** A second, quieter action, such as "clear filters". */
+  secondaryActionText?: string;
+  onSecondaryAction?: () => void;
   className?: string;
-}> = ({ title, description, actionText, onAction, className = "" }) => {
+}> = ({
+  title,
+  description,
+  actionText,
+  onAction,
+  secondaryActionText,
+  onSecondaryAction,
+  className = "",
+}) => {
   return (
     <div
       className={`flex flex-col items-center justify-center space-y-4 rounded-[20px] border border-line bg-surface px-6 py-12 text-center ${className}`}
@@ -63,6 +74,15 @@ export const EmptyState: React.FC<{
           className="btn-primary mt-1 min-h-11 rounded-xl px-5 py-2.5 text-sm font-semibold focus-visible:ring-2 focus-visible:ring-brand"
         >
           {actionText}
+        </button>
+      )}
+      {secondaryActionText && onSecondaryAction && (
+        <button
+          type="button"
+          onClick={onSecondaryAction}
+          className="btn-secondary mt-1 min-h-11 rounded-xl px-5 py-2.5 text-sm font-semibold focus-visible:ring-2 focus-visible:ring-brand"
+        >
+          {secondaryActionText}
         </button>
       )}
     </div>
@@ -226,11 +246,33 @@ export const StatusBadge: React.FC<{
 // ─── 4. Money Display ────────────────────────────────────────────────────────
 
 export const MoneyDisplay: React.FC<{
-  amount: number;
+  /**
+   * `null` or `undefined` means the figure is not known yet (loading or
+   * failed). It shows a dash. It never shows ฿0.00, which would read as a
+   * real total.
+   */
+  amount: number | null | undefined;
   type?: "income" | "expense" | "neutral";
   size?: "sm" | "base" | "md" | "lg" | "xl";
   className?: string;
-}> = ({ amount, type = "neutral", size = "md", className = "" }) => {
+}> = ({
+  amount: amountOrNull,
+  type = "neutral",
+  size = "md",
+  className = "",
+}) => {
+  if (amountOrNull == null) {
+    return (
+      <span
+        role="status"
+        aria-label="ยังไม่มียอดให้แสดง"
+        className={`money whitespace-nowrap font-sans text-2xl font-semibold text-ink-3 ${className}`}
+      >
+        —
+      </span>
+    );
+  }
+  const amount = amountOrNull;
   const getColor = () => {
     if (type === "income") return "text-income";
     if (type === "expense") return "text-ink";
