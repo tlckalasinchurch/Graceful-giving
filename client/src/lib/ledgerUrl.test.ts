@@ -283,3 +283,60 @@ describe("URL round trip", () => {
     expect(parseLedgerUrl(qs, spec, "fund:2").cursor).toBeNull();
   });
 });
+
+describe("search kept out of the URL (searchInUrl: false)", () => {
+  const local: LedgerUrlSpec = { ...spec, searchInUrl: false };
+  const filters = { type: "all", fund: "all", period: "all" };
+
+  it("never writes q, even when the state has one", () => {
+    const qs = buildLedgerSearch(local, {
+      q: "สมชาย ใจดี",
+      filters: { ...filters, type: "income" },
+      size: 50,
+      cursor: null,
+    });
+    expect(qs).toBe("type=income&size=50");
+    expect(qs).not.toContain("q=");
+  });
+
+  it("ignores a q in the URL and uses the local text", () => {
+    expect(parseLedgerUrl("q=%E0%B8%AA%E0%B8%A1", local).q).toBe("");
+    expect(
+      parseLedgerUrl("q=x", local, "", { q: "local", epoch: "e1" }).q
+    ).toBe("local");
+  });
+
+  it("ties a cursor to the epoch of the search, not to the text", () => {
+    const qs = buildLedgerSearch(
+      local,
+      { q: "สมชาย", filters, size: 20, cursor },
+      "",
+      "e1"
+    );
+    expect(
+      parseLedgerUrl(qs, local, "", { q: "สมชาย", epoch: "e1" }).cursor
+    ).toEqual(cursor);
+    // Another epoch, or no search at all: refused.
+    expect(
+      parseLedgerUrl(qs, local, "", { q: "สมชาย", epoch: "e2" }).cursor
+    ).toBeNull();
+    expect(parseLedgerUrl(qs, local).cursor).toBeNull();
+  });
+
+  it("does not put anything made from the text into the cursor", () => {
+    const a = buildLedgerSearch(
+      local,
+      { q: "สมชาย", filters, size: 20, cursor },
+      "",
+      "e1"
+    );
+    const b = buildLedgerSearch(
+      local,
+      { q: "มานะ", filters, size: 20, cursor },
+      "",
+      "e1"
+    );
+    // Same epoch and filters give the same URL whatever the text was.
+    expect(a).toBe(b);
+  });
+});

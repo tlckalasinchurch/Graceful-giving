@@ -31,7 +31,21 @@ export type LedgerUrlSpec = {
   paged: boolean;
   /** The cursor also carries `type` (merged transactions ledger). */
   cursorHasType?: boolean;
+  /**
+   * Default true. When false the search text is never written to the URL and
+   * never read from it (a person's name may be in the search). The page keeps
+   * it in local state and passes it in as `local`. A `q` in an old URL is
+   * ignored.
+   */
+  searchInUrl?: boolean;
 };
+
+/**
+ * Search kept outside the URL. `epoch` is a random tag for the current search.
+ * It is not made from the text, so it reveals nothing about it. A cursor is
+ * tied to the epoch it was made under, so it cannot be used for another search.
+ */
+export type LocalSearch = { q: string; epoch: string };
 
 export type LedgerCursorValue = {
   /** A Date from the server. A string is accepted and read as a date. */
@@ -168,10 +182,16 @@ export function defaultFilters(spec: LedgerUrlSpec): Record<string, string> {
 export function parseLedgerUrl(
   search: string,
   spec: LedgerUrlSpec,
-  scope = ""
+  scope = "",
+  local?: LocalSearch
 ): LedgerUrlState {
   const params = new URLSearchParams(search);
-  const q = sanitiseSearch(params.get("q"));
+  const searchInUrl = spec.searchInUrl !== false;
+  const q = searchInUrl
+    ? sanitiseSearch(params.get("q"))
+    : sanitiseSearch(local?.q);
+  // What the cursor tag is made from: the text itself, or the random epoch.
+  const contextQ = searchInUrl ? q : (local?.epoch ?? "");
   const filters = defaultFilters(spec);
   for (const [name, f] of Object.entries(spec.filters)) {
     const value = params.get(name);
@@ -184,7 +204,7 @@ export function parseLedgerUrl(
   const cursor = rawCursor
     ? decodeLedgerCursor(
         rawCursor,
-        ledgerContext(q, filters, size, scope),
+        ledgerContext(contextQ, filters, size, scope),
         Boolean(spec.cursorHasType)
       )
     : null;
@@ -206,11 +226,14 @@ export function buildLedgerSearch(
     size: number;
     cursor: LedgerCursorValue | null;
   },
-  scope = ""
+  scope = "",
+  /** The epoch of a search that is not in the URL (see `LocalSearch`). */
+  localEpoch = ""
 ): string {
   const params = new URLSearchParams();
+  const searchInUrl = spec.searchInUrl !== false;
   const q = sanitiseSearch(next.q);
-  if (q) params.set("q", q);
+  if (searchInUrl && q) params.set("q", q);
   for (const [name, f] of Object.entries(spec.filters)) {
     const value = next.filters[name];
     if (value !== undefined && value !== f.default && f.accepts(value)) {
@@ -225,7 +248,12 @@ export function buildLedgerSearch(
       "cursor",
       encodeLedgerCursor(
         next.cursor,
-        ledgerContext(q, next.filters, next.size, scope)
+        ledgerContext(
+          searchInUrl ? q : localEpoch,
+          next.filters,
+          next.size,
+          scope
+        )
       )
     );
   }

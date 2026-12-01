@@ -5,7 +5,7 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   encodeLedgerCursor,
   ledgerContext,
@@ -139,6 +139,7 @@ const pages = [
     ns: "expenses",
     Page: Expenses,
     spec: EXPENSES_URL_SPEC,
+    searchInUrl: true,
     cursor: { date: day, id: 7 },
     filter: { name: "category", value: "utilities" },
   },
@@ -147,6 +148,7 @@ const pages = [
     ns: "offerings",
     Page: Offerings,
     spec: OFFERINGS_URL_SPEC,
+    searchInUrl: false,
     cursor: { date: day, id: 7 },
     filter: { name: "category", value: "tithe" },
   },
@@ -155,6 +157,7 @@ const pages = [
     ns: "transactions",
     Page: Transactions,
     spec: TRANSACTIONS_URL_SPEC,
+    searchInUrl: false,
     cursor: { date: day, id: 7, type: "income" as const },
     filter: { name: "type", value: "expense" },
   },
@@ -168,7 +171,7 @@ const lastPaged = (ns: string) => pagedInputs(ns).at(-1)!;
 
 describe.each(pages)(
   "$name URL state",
-  ({ ns, Page, spec, cursor, filter }) => {
+  ({ ns, Page, spec, cursor, filter, searchInUrl }) => {
     beforeEach(() => {
       h.inputs.length = 0;
       h.nextCursor[ns] = cursor;
@@ -187,10 +190,16 @@ describe.each(pages)(
       );
       render(<Page />);
       const input = lastPaged(ns);
-      expect(input.search).toBe("ค่าไฟ");
       expect(input.limit).toBe(50);
       expect(input.fromDate).toBeInstanceOf(Date);
-      expect(screen.getByRole("searchbox")).toHaveValue("ค่าไฟ");
+      if (searchInUrl) {
+        expect(input.search).toBe("ค่าไฟ");
+        expect(screen.getByRole("searchbox")).toHaveValue("ค่าไฟ");
+      } else {
+        // The search is not kept in the URL, so an old `q` is ignored.
+        expect(input.search).toBeUndefined();
+        expect(screen.getByRole("searchbox")).toHaveValue("");
+      }
     });
 
     it("restores a valid cursor after a refresh", () => {
@@ -236,13 +245,13 @@ describe.each(pages)(
       const input = lastPaged(ns);
       expect(input.limit).toBe(20);
       expect(input.fromDate).toBeUndefined();
-      expect(input.search).toBe("ok");
+      expect(input.search).toBe(searchInUrl ? "ok" : undefined);
       expect(input[filter.name === "type" ? "type" : "category"]).toSatisfy(
         (v: unknown) => v === undefined || v === "all"
       );
     });
 
-    it("keeps the search in the URL after typing stops, without adding history entries", () => {
+    it("applies the search after typing stops, without adding history entries", () => {
       vi.useFakeTimers();
       try {
         render(<Page />);
@@ -252,7 +261,10 @@ describe.each(pages)(
         });
         expect(window.location.search).not.toContain("q=");
         act(() => vi.advanceTimersByTime(250));
-        expect(new URLSearchParams(window.location.search).get("q")).toBe("สม");
+        expect(lastPaged(ns).search).toBe("สม");
+        expect(new URLSearchParams(window.location.search).get("q")).toBe(
+          searchInUrl ? "สม" : null
+        );
         expect(window.history.length).toBe(before);
       } finally {
         vi.useRealTimers();
@@ -333,6 +345,106 @@ describe.each(pages)(
         new URLSearchParams(window.location.search).keys()
       );
       expect(keys).toEqual(["cursor"]);
+    });
+  }
+);
+
+const localPages = pages.filter(p => !p.searchInUrl);
+
+describe.each(localPages)(
+  "$name search stays out of the URL",
+  ({ ns, Page, spec, cursor }) => {
+    const NAME = "สมชาย ใจดี";
+    const seen = () =>
+      decodeURIComponent(window.location.href) +
+      " " +
+      window.location.href +
+      " " +
+      JSON.stringify(window.history.state);
+    const type = (value: string) => {
+      fireEvent.change(screen.getByRole("searchbox"), { target: { value } });
+      act(() => vi.advanceTimersByTime(250));
+    };
+
+    beforeEach(() => {
+      vi.useFakeTimers();
+      h.inputs.length = 0;
+      h.nextCursor[ns] = cursor;
+      setUrl("");
+    });
+    afterEach(() => vi.useRealTimers());
+
+    it("never writes the typed text to the address, the history entry or a cursor", () => {
+      render(<Page />);
+      type(NAME);
+      expect(lastPaged(ns).search).toBe(NAME);
+      expect(seen()).not.toContain("สมชาย");
+      expect(seen()).not.toContain(encodeURIComponent("สมชาย"));
+      fireEvent.click(screen.getByRole("button", { name: /ถัดไป/ }));
+      expect(window.location.search).toContain("cursor=");
+      expect(seen()).not.toContain("สมชาย");
+      expect(seen()).not.toContain(encodeURIComponent(NAME));
+      // Even a hash of the text is not used: the tag has to be unrelated.
+      const params = new URLSearchParams(window.location.search);
+      expect(Array.from(params.keys())).toEqual(["cursor"]);
+    });
+
+    it("forgets the search after a refresh and does not reuse a cursor made for it", () => {
+      const first = render(<Page />);
+      type(NAME);
+      fireEvent.click(screen.getByRole("button", { name: /ถัดไป/ }));
+      const urlWithCursor = window.location.href;
+      expect(urlWithCursor).toContain("cursor=");
+      first.unmount();
+      h.inputs.length = 0;
+
+      // Refresh: same address, new page, no local state.
+      window.history.replaceState(null, "", urlWithCursor);
+      render(<Page />);
+      expect(screen.getByRole("searchbox")).toHaveValue("");
+      expect(pagedInputs(ns).every(i => i.search === undefined)).toBe(true);
+      // The cursor was made for a search that no longer exists.
+      expect(pagedInputs(ns).every(i => i.cursor === undefined)).toBe(true);
+      act(() => vi.advanceTimersByTime(0));
+      expect(window.location.search).not.toContain("cursor");
+    });
+
+    it("never pairs a cursor made for one search with another search", () => {
+      render(<Page />);
+      type("ก");
+      fireEvent.click(screen.getByRole("button", { name: /ถัดไป/ }));
+      const forAnotherSearch = window.location.href;
+
+      type("ข");
+      expect(window.location.search).not.toContain("cursor");
+      // Forward / a pasted link brings the old cursor back.
+      act(() => window.history.pushState(null, "", forAnotherSearch));
+      expect(
+        pagedInputs(ns).some(i => i.search === "ข" && i.cursor !== undefined)
+      ).toBe(false);
+    });
+
+    it("ignores a q in an old URL and removes it, and keeps the other filters", () => {
+      setUrl(`q=${encodeURIComponent(NAME)}&period=this_year&size=50`);
+      render(<Page />);
+      expect(pagedInputs(ns).every(i => i.search === undefined)).toBe(true);
+      expect(screen.getByRole("searchbox")).toHaveValue("");
+      const params = new URLSearchParams(window.location.search);
+      expect(params.has("q")).toBe(false);
+      expect(params.get("period")).toBe("this_year");
+      expect(params.get("size")).toBe("50");
+      expect(seen()).not.toContain("สมชาย");
+    });
+
+    it("still searches, resets the cursor and clears with 'clear filters'", () => {
+      const parsed = parseLedgerUrl("", spec);
+      expect(parsed.q).toBe("");
+      render(<Page />);
+      fireEvent.click(screen.getByRole("button", { name: /ถัดไป/ }));
+      expect(lastPaged(ns).cursor).toBeDefined();
+      type("สม");
+      expect(lastPaged(ns).search).toBe("สม");
+      expect(lastPaged(ns).cursor).toBeUndefined();
     });
   }
 );

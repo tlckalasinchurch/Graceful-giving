@@ -7,6 +7,7 @@ import {
   parseLedgerUrl,
   sanitiseSearch,
   type LedgerCursorValue,
+  type LocalSearch,
   type LedgerUrlSpec,
 } from "@/lib/ledgerUrl";
 
@@ -27,13 +28,19 @@ type PageMark = { lp?: number; deep?: boolean } | null;
  * - Typing updates the input at once. The URL (and so the query) follows
  *   after `SEARCH_DEBOUNCE_MS`. Typing replaces the history entry, so Back
  *   does not step through each letter.
+ * - With `spec.searchInUrl === false` the search text stays in this hook's own
+ *   state. It never reaches the URL, a refresh forgets it, and a `q` in an old
+ *   URL is ignored and removed.
  */
 export function useLedgerUrlState(spec: LedgerUrlSpec, scope = "") {
   const search = useSearch();
   const [path, navigate] = useLocation();
+  const searchInUrl = spec.searchInUrl !== false;
+  // Used only when the search is not in the URL.
+  const [local, setLocal] = useState<LocalSearch>({ q: "", epoch: "" });
   const state = useMemo(
-    () => parseLedgerUrl(search, spec, scope),
-    [search, spec, scope]
+    () => parseLedgerUrl(search, spec, scope, local),
+    [search, spec, scope, local]
   );
 
   const mark: PageMark =
@@ -65,7 +72,8 @@ export function useLedgerUrlState(spec: LedgerUrlSpec, scope = "") {
           cursor: null,
           ...patch,
         },
-        scope
+        scope,
+        local.epoch
       );
       const target = qs ? `${path}?${qs}` : path;
       const current = search ? `${path}?${search}` : path;
@@ -75,7 +83,7 @@ export function useLedgerUrlState(spec: LedgerUrlSpec, scope = "") {
         state: options?.state ?? null,
       });
     },
-    [spec, state, path, search, navigate, scope]
+    [spec, state, path, search, navigate, scope, local.epoch]
   );
   const goRef = useRef(go);
   goRef.current = go;
@@ -85,6 +93,12 @@ export function useLedgerUrlState(spec: LedgerUrlSpec, scope = "") {
     if (state.cursorRejected)
       goRef.current({ cursor: null }, { replace: true });
   }, [state.cursorRejected, search]);
+
+  // An old URL may still carry `q`. Ignore it and take it out of the address.
+  const legacyQuery = !searchInUrl && new URLSearchParams(search).has("q");
+  useEffect(() => {
+    if (legacyQuery) goRef.current({ cursor: state.cursor }, { replace: true });
+  }, [legacyQuery, search, state.cursor]);
 
   // ── Search box ──────────────────────────────────────────────────────────
   const [searchTerm, setTerm] = useState(state.q);
@@ -98,21 +112,31 @@ export function useLedgerUrlState(spec: LedgerUrlSpec, scope = "") {
 
   // Back, Forward or "clear filters" changed the search in the URL.
   useEffect(() => {
-    if (state.q !== urlQuery.current) {
+    if (searchInUrl && state.q !== urlQuery.current) {
       urlQuery.current = state.q;
       clearTimer();
       setTerm(state.q);
     }
-  }, [state.q]);
+  }, [state.q, searchInUrl]);
 
   useEffect(() => clearTimer, []);
 
-  const commitQuery = useCallback((value: string) => {
-    const q = sanitiseSearch(value);
-    if (q === urlQuery.current) return;
-    urlQuery.current = q;
-    goRef.current({ q, cursor: null }, { replace: true });
-  }, []);
+  const commitQuery = useCallback(
+    (value: string) => {
+      const q = sanitiseSearch(value);
+      if (q === urlQuery.current) return;
+      urlQuery.current = q;
+      if (!searchInUrl) {
+        // New random epoch: a cursor made for the old search cannot be reused.
+        setLocal({
+          q,
+          epoch: q ? Math.random().toString(36).slice(2, 10) : "",
+        });
+      }
+      goRef.current({ q, cursor: null }, { replace: true });
+    },
+    [searchInUrl]
+  );
 
   const setSearchTerm = useCallback(
     (value: string) => {
@@ -149,8 +173,9 @@ export function useLedgerUrlState(spec: LedgerUrlSpec, scope = "") {
     clearTimer();
     urlQuery.current = "";
     setTerm("");
+    if (!searchInUrl) setLocal({ q: "", epoch: "" });
     go({ q: "", filters: defaultFilters(spec), cursor: null });
-  }, [go, spec]);
+  }, [go, spec, searchInUrl]);
 
   const nextPage = useCallback(
     (cursor: LedgerCursorValue | null | undefined) => {
@@ -185,7 +210,7 @@ export function useLedgerUrlState(spec: LedgerUrlSpec, scope = "") {
     );
 
   return {
-    /** Search text that the query uses (the URL value). */
+    /** Search text that the query uses (the URL value, or local state). */
     search: state.q,
     /** What the input shows. */
     searchTerm,

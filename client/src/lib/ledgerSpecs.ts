@@ -21,8 +21,11 @@ const period = {
 };
 const fund = { default: "all", accepts: acceptsFundId };
 
+// Transactions and Offerings show donor names, and the search can be a name.
+// The search is therefore never put in the URL (`searchInUrl: false`).
 export const TRANSACTIONS_URL_SPEC: LedgerUrlSpec = {
   paged: true,
+  searchInUrl: false,
   cursorHasType: true,
   filters: {
     type: {
@@ -36,6 +39,7 @@ export const TRANSACTIONS_URL_SPEC: LedgerUrlSpec = {
 
 export const OFFERINGS_URL_SPEC: LedgerUrlSpec = {
   paged: true,
+  searchInUrl: false,
   filters: {
     category: {
       default: "all",
