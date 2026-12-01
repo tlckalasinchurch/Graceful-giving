@@ -102,6 +102,32 @@ A Thai-language church finance app (Pastel Consumer Fintech direction): offering
 
 All tokens live in `client/src/index.css` (`@theme inline` + `:root` / `.dark`). **`index.css` is the single source of truth — never copy a hex into a component** outside the exceptions listed under Colors.
 
+## Self-explanatory UX (binding, owner decision 2026-12-01)
+
+**Don't make users think about how to use the system. Let them focus on their work.** A first-time user (often an older church volunteer, often on a phone) must know, without training, a manual or asking an admin: where they are, what they can do, what to do first, and what comes next.
+
+Judge every page, component and workflow by these questions, not by whether it looks modern:
+
+1. **What is this page for?** Page titles and descriptions are plain Thai, with no technical terms.
+2. **What should I press?** One clear primary action per screen. Do not make users guess between several equal buttons.
+3. **Nothing to remember.** Guidance sits where it is needed: an example in each field, and each error shown next to the field it is about.
+4. **Every action answers back.** Saving, saved and failed states are always shown, and success says what to do next.
+
+Wording follows the user's work, not the system's:
+
+| Not this            | This                                    |
+| ------------------- | --------------------------------------- |
+| Offering Management | จัดการรายการถวาย                        |
+| Create Transaction  | บันทึกรายการถวาย                        |
+| Submit              | ยืนยันการบันทึก                         |
+| Pending             | รอตรวจสอบ                               |
+| Error 500           | ระบบยังบันทึกไม่สำเร็จ กรุณาลองอีกครั้ง |
+| (empty list)        | ยังไม่มีรายการถวาย เริ่มบันทึกรายการแรก |
+
+**First-time user test targets** (targets to test against, not results the app has met): understands the home screen within 5 seconds; knows what each page's primary button does; completes the core task without asking an admin; no wrong taps caused by ambiguous text or layout; usable on a phone without zooming; readable and tappable for older users.
+
+**How to apply:** audit what exists before changing it. Never rebuild a screen or change financial logic only to make the UI look better. A UX change that would alter money, permissions or a workflow's rules goes to the owner first.
+
 ## Colors
 
 Source of truth: `client/src/index.css` (`:root` for Light, `.dark` for Dark). Token names below are the CSS variable names; Tailwind exposes most of them as `--color-*` (`text-ink`, `bg-surface`, `border-line`, `text-income`, `text-danger`, `bg-brand`, `bg-accent`).
