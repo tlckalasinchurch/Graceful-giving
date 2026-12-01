@@ -139,7 +139,7 @@ const pages = [
     ns: "expenses",
     Page: Expenses,
     spec: EXPENSES_URL_SPEC,
-    searchInUrl: true,
+    searchInUrl: false,
     cursor: { date: day, id: 7 },
     filter: { name: "category", value: "utilities" },
   },

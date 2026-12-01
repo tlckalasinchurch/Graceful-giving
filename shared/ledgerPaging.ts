@@ -21,22 +21,17 @@ export function normalisePageSize(value: unknown): number {
     : DEFAULT_LEDGER_PAGE_SIZE;
 }
 
-const MIN_CURSOR_TIME = Date.UTC(2000, 0, 1);
-const MAX_CURSOR_AHEAD_MS = 366 * 24 * 60 * 60 * 1000;
 const MAX_ROW_ID = 2_147_483_647; // Postgres `integer` / `serial` limit
 
-/** A cursor date must be a real date in a plausible range. */
-const cursorDate = z.coerce.date().refine(
-  d => {
-    const t = d.getTime();
-    return (
-      Number.isFinite(t) &&
-      t >= MIN_CURSOR_TIME &&
-      t <= Date.now() + MAX_CURSOR_AHEAD_MS
-    );
-  },
-  { message: "Cursor date out of range" }
-);
+/**
+ * A cursor date must be a real date. It has no range: a cursor is the date of
+ * a stored row, and rows may carry any date (for example a Buddhist-era year
+ * typed as a Gregorian one). A range here would strand every row after such a
+ * row, because "next page" would be refused.
+ */
+const cursorDate = z.coerce
+  .date()
+  .refine(d => Number.isFinite(d.getTime()), { message: "Invalid cursor date" });
 const cursorId = z.number().int().positive().max(MAX_ROW_ID);
 
 /** Cursor for the offerings and expenses ledgers: (date, id). */

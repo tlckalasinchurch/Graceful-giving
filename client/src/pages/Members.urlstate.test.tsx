@@ -2,7 +2,10 @@ import { act, fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import Members from "./Members";
 
-/** Members keeps its search and status in the URL and offers "clear filters". */
+/**
+ * Members keeps its status in the URL and offers "clear filters". The search
+ * is a member's name, so it never goes into the URL.
+ */
 const members = [
   {
     id: 1,
@@ -58,33 +61,36 @@ const box = () => screen.getByRole("searchbox");
 describe("Members URL state", () => {
   beforeEach(() => window.history.replaceState(null, "", "/members"));
 
-  it("filters at once and writes the search to the URL after typing stops", () => {
+  it("filters at once and never writes the name to the URL", () => {
     vi.useFakeTimers();
     try {
       render(<Members />);
       fireEvent.change(box(), { target: { value: "สมหญิง" } });
       expect(screen.queryByText("สมชาย ใจดี")).toBeNull();
       expect(screen.getByText("สมหญิง รักดี")).toBeTruthy();
-      expect(window.location.search).not.toContain("q=");
       act(() => vi.advanceTimersByTime(250));
-      expect(new URLSearchParams(window.location.search).get("q")).toBe(
-        "สมหญิง"
-      );
+      expect(screen.getByText("สมหญิง รักดี")).toBeTruthy();
+      expect(window.location.search).not.toContain("q=");
+      expect(decodeURIComponent(window.location.href)).not.toContain("สมหญิง");
     } finally {
       vi.useRealTimers();
     }
   });
 
-  it("restores search and status from the URL", () => {
+  it("restores the status from the URL, and ignores and removes an old q", () => {
     window.history.replaceState(
       null,
       "",
       "/members?status=pending&q=%E0%B8%AA%E0%B8%A1"
     );
     render(<Members />);
-    expect(box()).toHaveValue("สม");
+    expect(box()).toHaveValue("");
     expect(screen.getByText("สมหญิง รักดี")).toBeTruthy();
     expect(screen.queryByText("สมชาย ใจดี")).toBeNull();
+    expect(screen.queryByText("มานะ")).toBeNull();
+    const params = new URLSearchParams(window.location.search);
+    expect(params.has("q")).toBe(false);
+    expect(params.get("status")).toBe("pending");
   });
 
   it("falls back to 'all' for a status it does not know", () => {
@@ -95,12 +101,14 @@ describe("Members URL state", () => {
   });
 
   it("offers 'clear filters' when nothing matches", () => {
-    window.history.replaceState(
-      null,
-      "",
-      "/members?q=%E0%B9%84%E0%B8%A1%E0%B9%88%E0%B8%A1%E0%B8%B5"
-    );
-    render(<Members />);
+    vi.useFakeTimers();
+    try {
+      render(<Members />);
+      fireEvent.change(box(), { target: { value: "ไม่มี" } });
+      act(() => vi.advanceTimersByTime(250));
+    } finally {
+      vi.useRealTimers();
+    }
     expect(screen.getByText("ไม่พบสมาชิกตามคำค้นหา")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "ล้างตัวกรอง" }));
     expect(box()).toHaveValue("");

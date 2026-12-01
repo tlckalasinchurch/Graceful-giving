@@ -62,7 +62,8 @@ export default function Counting() {
   const [showCreate, setShowCreate] = useState(false);
   const [serviceDate, setServiceDate] = useState(lastSunday());
   const [notes, setNotes] = useState("");
-  // Tab and search live in the URL. The list is filtered in the browser.
+  // The tab lives in the URL; the search stays in local state. The list is
+  // filtered in the browser.
   const {
     searchTerm: searchQuery,
     setSearchTerm: setSearchQuery,

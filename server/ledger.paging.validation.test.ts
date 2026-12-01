@@ -70,11 +70,18 @@ describe("shared paging rules", () => {
     ["id fraction", { ...good, id: 1.5 }],
     ["id too large", { ...good, id: 2 ** 31 }],
     ["date invalid", { ...good, date: "nonsense" }],
-    ["date before 2000", { ...good, date: new Date("1999-12-31") }],
-    ["date far ahead", { ...good, date: new Date("2999-01-01") }],
     ["extra type is ignored but id is checked", { ...good, id: "7" }],
   ])("rejects a cursor with %s", (_n, cursor) => {
     expect(ledgerCursorSchema.safeParse(cursor).success).toBe(false);
+  });
+
+  // Regression (PR #167 review, M1): rows may carry any real date, so a cursor
+  // made from one must be accepted or the rows after it cannot be reached.
+  it.each([
+    ["1983", new Date("1983-03-01")],
+    ["a Buddhist-era year", new Date("2569-03-01")],
+  ])("accepts a cursor dated %s", (_n, date) => {
+    expect(ledgerCursorSchema.safeParse({ ...good, date }).success).toBe(true);
   });
 
   it("requires a known type on the transactions cursor", () => {
@@ -104,12 +111,17 @@ describe.each(ledgers)("%s.paged input checks", (_name, call, cursor) => {
   it.each([
     ["id zero", { ...cursor, id: 0 }],
     ["id too large", { ...cursor, id: 2 ** 31 }],
-    ["date out of range", { ...cursor, date: new Date("1970-01-01") }],
-    ["date far ahead", { ...cursor, date: new Date("2999-01-01") }],
+    ["date invalid", { ...cursor, date: "nonsense" }],
   ])("rejects a cursor with %s", async (_n, bad) => {
     await expect(call({ cursor: bad })).rejects.toMatchObject({
       code: "BAD_REQUEST",
     });
+  });
+
+  it("accepts a cursor whose row has a Buddhist-era date", async () => {
+    await expect(
+      call({ cursor: { ...cursor, date: new Date("2569-03-01") } })
+    ).resolves.toBeDefined();
   });
 
   it("rejects search text longer than the limit", async () => {

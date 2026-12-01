@@ -31,8 +31,8 @@ const MEMBER_STATUS_LABEL: Record<string, string> = {
 export default function Members() {
   const [, setLocation] = useLocation();
   const [showCreate, setShowCreate] = useState(false);
-  // Search and status live in the URL. The list is filtered in the browser,
-  // so it follows the typed text at once (no wait for the URL).
+  // Status lives in the URL; the search (a name) stays in local state. The list
+  // is filtered in the browser, so it follows the typed text at once.
   const {
     searchTerm,
     setSearchTerm,

@@ -21,8 +21,9 @@ const period = {
 };
 const fund = { default: "all", accepts: acceptsFundId };
 
-// Transactions and Offerings show donor names, and the search can be a name.
-// The search is therefore never put in the URL (`searchInUrl: false`).
+// The search can be a person's name (a donor, a payee, a member), so no list
+// page puts it in the URL (`searchInUrl: false`). An address ends up in
+// browser history, shared links and request logs.
 export const TRANSACTIONS_URL_SPEC: LedgerUrlSpec = {
   paged: true,
   searchInUrl: false,
@@ -51,6 +52,7 @@ export const OFFERINGS_URL_SPEC: LedgerUrlSpec = {
 
 export const EXPENSES_URL_SPEC: LedgerUrlSpec = {
   paged: true,
+  searchInUrl: false,
   filters: {
     category: {
       default: "all",
@@ -62,6 +64,7 @@ export const EXPENSES_URL_SPEC: LedgerUrlSpec = {
 
 export const MEMBERS_URL_SPEC: LedgerUrlSpec = {
   paged: false,
+  searchInUrl: false,
   filters: {
     status: {
       default: "all",
@@ -72,6 +75,7 @@ export const MEMBERS_URL_SPEC: LedgerUrlSpec = {
 
 export const COUNTING_URL_SPEC: LedgerUrlSpec = {
   paged: false,
+  searchInUrl: false,
   filters: {
     tab: {
       default: "all",

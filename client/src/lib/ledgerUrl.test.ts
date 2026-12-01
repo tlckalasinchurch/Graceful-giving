@@ -172,20 +172,25 @@ describe("cursor", () => {
     ],
     ["date is not a date", { v: 1, d: "tomorrow", i: 1, t: "income", c: ctx }],
     [
-      "date is before 2000",
-      { v: 1, d: "1970-01-01T00:00:00Z", i: 1, t: "income", c: ctx },
-    ],
-    [
-      "date is far in the future",
-      { v: 1, d: "2999-01-01T00:00:00Z", i: 1, t: "income", c: ctx },
-    ],
-    [
       "type is unknown",
       { v: 1, d: "2026-01-01T00:00:00Z", i: 1, t: "gift", c: ctx },
     ],
     ["type is missing", { v: 1, d: "2026-01-01T00:00:00Z", i: 1, c: ctx }],
   ])("rejects a forged cursor: %s", (_name, obj) => {
     expect(decodeLedgerCursor(forge(obj), ctx, true)).toBeNull();
+  });
+
+  // Regression (PR #167 review, M1): a row may carry any date, such as a
+  // Buddhist-era year typed as Gregorian. Its cursor must still page on.
+  it.each([
+    ["a Buddhist-era year (2569)", "2569-03-01T00:00:00.000Z"],
+    ["2026 minus 543 (1483)", "1483-03-01T00:00:00.000Z"],
+    ["1983", "1983-03-01T00:00:00.000Z"],
+  ])("keeps a cursor whose row is dated %s", (_name, iso) => {
+    const c = { date: new Date(iso), id: 9, type: "income" as const };
+    expect(decodeLedgerCursor(encodeLedgerCursor(c, ctx), ctx, true)).toEqual(
+      c
+    );
   });
 
   it("does not need a type on a ledger without one", () => {

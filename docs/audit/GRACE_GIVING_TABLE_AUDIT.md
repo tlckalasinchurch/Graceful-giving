@@ -332,7 +332,7 @@ Critical = 0 เพราะไม่พบหลักฐานว่ายอ�
 **ยังไม่เปลี่ยน (ตามขอบเขตที่สั่ง)**
 
 - `/api/trpc/...?input=` ยังมีคำค้นใน Query ของคำขอ GET เหมือนก่อน Phase C.
-- Expenses, Members, Counting ยังเก็บ `q` ใน URL. Expenses ค้นด้วยชื่อผู้รับเงิน ซึ่งอาจเป็นชื่อบุคคล. ต้องให้เจ้าของระบบตัดสินใจว่าจะใช้กติกาเดียวกันหรือไม่.
+- ~~Expenses, Members, Counting ยังเก็บ `q` ใน URL.~~ เจ้าของระบบตัดสินใจ (2026-12-01, รีวิว PR #167): ใช้กติกาเดียวกันทั้ง 3 หน้า (`searchInUrl: false`). ไม่มีหน้า List ใดเก็บคำค้นใน URL แล้ว.
 - ผล Refresh/Share: ลิงก์ที่แชร์จะไม่มีคำค้น. ผู้รับเห็นรายการตาม Filter เท่านั้น.
 
 **Test:** `ledgers.urlstate.test.tsx` (Transactions และ Offerings: คำค้นไม่อยู่ใน URL/`history.state`/Cursor, Refresh ลืมคำค้นและปฏิเสธ Cursor, ไม่ใช้ Cursor ข้ามคำค้น, ละเว้นและลบ `q` เก่า) และ `ledgerUrl.test.ts` (หน่วย: ไม่เขียน `q`, Cursor ผูกกับ epoch, URL ไม่ขึ้นกับข้อความ).

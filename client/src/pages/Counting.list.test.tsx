@@ -124,7 +124,7 @@ describe("Counting list", () => {
     expect(screen.getAllByRole("button", { name: /ดูสรุป/ })).toHaveLength(2);
   });
 
-  it("keeps the tab and the search in the URL, so a refresh restores them", async () => {
+  it("keeps the tab in the URL and the search out of it", async () => {
     vi.useFakeTimers();
     try {
       render(<Counting />);
@@ -141,13 +141,15 @@ describe("Counting list", () => {
         }
       );
       act(() => vi.advanceTimersByTime(250));
-      expect(new URLSearchParams(window.location.search).get("q")).toBe("ขาด");
+      const params = new URLSearchParams(window.location.search);
+      expect(params.get("tab")).toBe("completed");
+      expect(params.has("q")).toBe(false);
     } finally {
       vi.useRealTimers();
     }
   });
 
-  it("opens with the tab and search from the URL and ignores a bad tab", () => {
+  it("opens with the tab from the URL, drops an old q and ignores a bad tab", () => {
     window.history.replaceState(
       null,
       "",
@@ -156,7 +158,11 @@ describe("Counting list", () => {
     const { unmount } = render(<Counting />);
     expect(
       screen.getByRole("textbox", { name: "ค้นหารอบนับเงิน" })
-    ).toHaveValue("ขาด");
+    ).toHaveValue("");
+    expect(
+      screen.getByRole("button", { name: /ปิดรอบเสร็จสมบูรณ์/, pressed: true })
+    ).toBeTruthy();
+    expect(new URLSearchParams(window.location.search).has("q")).toBe(false);
     unmount();
     window.history.replaceState(null, "", "/counting?tab=hack");
     render(<Counting />);
