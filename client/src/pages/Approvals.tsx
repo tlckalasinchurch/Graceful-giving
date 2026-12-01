@@ -17,7 +17,9 @@ import {
   LoadingSkeleton,
   MoneyDisplay,
   StatusBadge,
+  ListCapNotice,
 } from "@/components/common/CommonUI";
+import { LIST_CAPS, mayBeCut } from "@shared/listCaps";
 import {
   Banknote,
   CheckCircle2,
@@ -77,6 +79,10 @@ export default function Approvals() {
   const filteredRequests = useMemo(() => {
     return requests.filter(r => r.status === activeTab);
   }, [requests, activeTab]);
+
+  // The list is cut at its newest rows, so a tab may hold more than it shows.
+  const isCut = mayBeCut(requests.length, LIST_CAPS.withdrawalRequests);
+  const countText = (n: number) => (isCut ? `${n}+` : String(n));
 
   const counts = useMemo(() => {
     return {
@@ -228,6 +234,13 @@ export default function Approvals() {
       }
     >
       <div className="space-y-6">
+        <ListCapNotice
+          shown={requests.length}
+          cap={LIST_CAPS.withdrawalRequests}
+        >
+          แสดง {LIST_CAPS.withdrawalRequests} คำขอล่าสุด
+          อาจมีคำขอที่เก่ากว่านี้ซึ่งไม่แสดง และจำนวนในแต่ละแท็บอาจน้อยกว่าจริง
+        </ListCapNotice>
         {/* Navigation Tabs */}
         <div className="bento-card-static flex items-center gap-1.5 overflow-x-auto p-1.5 no-scrollbar">
           <button
@@ -239,7 +252,7 @@ export default function Approvals() {
             }`}
           >
             <Clock className="w-4 h-4" />
-            <span>รอดำเนินการ ({counts.pending})</span>
+            <span>รอดำเนินการ ({countText(counts.pending)})</span>
           </button>
           <button
             onClick={() => setActiveTab("approved")}
@@ -250,7 +263,7 @@ export default function Approvals() {
             }`}
           >
             <CheckCircle2 className="w-4 h-4" />
-            <span>อนุมัติแล้ว ({counts.approved})</span>
+            <span>อนุมัติแล้ว ({countText(counts.approved)})</span>
           </button>
           <button
             onClick={() => setActiveTab("disbursed")}
@@ -261,7 +274,7 @@ export default function Approvals() {
             }`}
           >
             <Banknote className="w-4 h-4" />
-            <span>จ่ายแล้ว ({counts.disbursed})</span>
+            <span>จ่ายแล้ว ({countText(counts.disbursed)})</span>
           </button>
           <button
             onClick={() => setActiveTab("rejected")}
@@ -272,7 +285,7 @@ export default function Approvals() {
             }`}
           >
             <XCircle className="w-4 h-4" />
-            <span>ไม่อนุมัติ ({counts.rejected})</span>
+            <span>ไม่อนุมัติ ({countText(counts.rejected)})</span>
           </button>
           <button
             onClick={() => setActiveTab("cancelled")}
@@ -283,7 +296,7 @@ export default function Approvals() {
             }`}
           >
             <Ban className="w-4 h-4" />
-            <span>ยกเลิกแล้ว ({counts.cancelled})</span>
+            <span>ยกเลิกแล้ว ({countText(counts.cancelled)})</span>
           </button>
         </div>
 

@@ -8,8 +8,10 @@ import {
   EmptyState,
   ErrorState,
   FilterBar,
+  ListCapNotice,
   LoadingSkeleton,
 } from "@/components/common/CommonUI";
+import { LIST_CAPS } from "@shared/listCaps";
 import { trpc } from "@/lib/trpc";
 import { Mail, Phone, Plus, Tag, X } from "lucide-react";
 import { toast } from "sonner";
@@ -250,6 +252,10 @@ export default function Members() {
             },
           ]}
         />
+        <ListCapNotice shown={membersList.length} cap={LIST_CAPS.members}>
+          แสดงสมาชิก {LIST_CAPS.members.toLocaleString()} คนแรกตามลำดับชื่อ
+          อาจมีสมาชิกที่ไม่แสดง และค้นหาไม่พบในหน้านี้
+        </ListCapNotice>
         {membersQuery.isLoading ? (
           <LoadingSkeleton count={4} />
         ) : membersQuery.isError ? (

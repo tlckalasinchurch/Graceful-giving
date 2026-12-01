@@ -1,6 +1,7 @@
 import React from "react";
 import { ArrowLeft, ChevronLeft, ChevronRight, Search } from "lucide-react";
 import { formatAmount } from "@/lib/format";
+import { mayBeCut } from "@shared/listCaps";
 import {
   Dialog,
   DialogContent,
@@ -86,6 +87,29 @@ export const EmptyState: React.FC<{
         </button>
       )}
     </div>
+  );
+};
+
+/**
+ * Tells a person that a list may have been cut at its limit. It shows nothing
+ * for a shorter list. It says "may", because a list with exactly this many
+ * rows looks the same as a cut list.
+ */
+export const ListCapNotice: React.FC<{
+  shown: number;
+  cap: number;
+  /** What the list holds and which end it was cut at, as a sentence. */
+  children: React.ReactNode;
+  className?: string;
+}> = ({ shown, cap, children, className = "" }) => {
+  if (!mayBeCut(shown, cap)) return null;
+  return (
+    <p
+      role="status"
+      className={`rounded-xl border border-line bg-paper-2 px-4 py-2.5 text-xs font-medium text-ink-2 ${className}`}
+    >
+      {children}
+    </p>
   );
 };
 

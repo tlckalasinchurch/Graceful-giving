@@ -1,4 +1,6 @@
 import { useState, useRef } from "react";
+import { ListCapNotice } from "@/components/common/CommonUI";
+import { LIST_CAPS } from "@shared/listCaps";
 import { friendlyErrorMessage } from "@/lib/errors";
 import { formatAmount, formatBaht, THAI_LOCALE } from "@/lib/format";
 import { prepareSlipImage, SlipFileError } from "@/lib/slipImage";
@@ -156,7 +158,7 @@ export default function GivingInbox() {
 
   const slipsQuery = trpc.givingInbox.list.useQuery({
     status: selectedStatus,
-    limit: 100,
+    limit: LIST_CAPS.lineSlips,
   });
 
   const selectedSlipQuery = trpc.givingInbox.getById.useQuery(
@@ -797,6 +799,14 @@ export default function GivingInbox() {
                 {filteredSlips.length} รายการ
               </span>
             </div>
+
+            <ListCapNotice
+              shown={slipsQuery.data?.length ?? 0}
+              cap={LIST_CAPS.lineSlips}
+            >
+              แสดง {LIST_CAPS.lineSlips} สลิปล่าสุดในหมวดนี้
+              อาจมีสลิปที่เก่ากว่านี้ซึ่งไม่แสดง
+            </ListCapNotice>
 
             {/* Slip Cards List */}
             {slipsQuery.isLoading ? (

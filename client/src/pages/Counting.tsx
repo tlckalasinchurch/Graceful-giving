@@ -1,7 +1,8 @@
 import React, { useMemo, useState } from "react";
 import { useLedgerUrlState } from "@/hooks/useLedgerUrlState";
 import { COUNTING_URL_SPEC } from "@/lib/ledgerSpecs";
-import { useSearchBoxKeys } from "@/components/common/CommonUI";
+import { ListCapNotice, useSearchBoxKeys } from "@/components/common/CommonUI";
+import { LIST_CAPS } from "@shared/listCaps";
 import { useSubmitLock } from "@/hooks/useSubmitLock";
 import { isOpenSession } from "./countingStatus";
 import { useLocation } from "wouter";
@@ -377,6 +378,11 @@ export default function Counting() {
             )}
           </div>
         </div>
+
+        <ListCapNotice shown={sessions.length} cap={LIST_CAPS.countingSessions}>
+          แสดง {LIST_CAPS.countingSessions} รอบล่าสุด
+          อาจมีรอบที่เก่ากว่านี้ซึ่งไม่แสดง
+        </ListCapNotice>
 
         {/* Session List */}
         {sessionsQuery.isLoading ? (

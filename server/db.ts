@@ -23,6 +23,7 @@ import {
   DEFAULT_LEDGER_PAGE_SIZE,
   MAX_LEDGER_PAGE_SIZE,
 } from "@shared/ledgerPaging";
+import { LIST_CAPS } from "@shared/listCaps";
 import { drizzle } from "drizzle-orm/postgres-js";
 import postgres from "postgres";
 import {
@@ -2222,7 +2223,7 @@ export async function listWithdrawalRequests(
     .leftJoin(users, eq(withdrawalRequests.requestedBy, users.id))
     .where(and(...conditions))
     .orderBy(desc(withdrawalRequests.createdAt))
-    .limit(50);
+    .limit(LIST_CAPS.withdrawalRequests);
 
   const ids = rows.map(r => r.request.id);
   const signaturesByRequest = new Map<
@@ -2732,7 +2733,10 @@ export async function setRequiredBankSigner(
 
 // ─── Members / Notifications / Audit ──────────────────────────────────────────
 
-export async function listMembers(churchId = DEFAULT_CHURCH_ID, limit = 500) {
+export async function listMembers(
+  churchId = DEFAULT_CHURCH_ID,
+  limit: number = LIST_CAPS.members
+) {
   const db = await getDb();
   if (!db) return [];
   return db
@@ -2857,7 +2861,7 @@ export async function archiveMinistry(
 export async function listNotifications(
   userId: number,
   churchId = DEFAULT_CHURCH_ID,
-  limit = 50
+  limit: number = LIST_CAPS.notifications
 ) {
   const db = await getDb();
   if (!db) return [];
@@ -3407,7 +3411,7 @@ const num = (value: unknown) => parseFloat((value as string) ?? "0");
 
 export async function listCountingSessions(
   churchId = DEFAULT_CHURCH_ID,
-  limit = 52
+  limit: number = LIST_CAPS.countingSessions
 ) {
   const db = await getDb();
   if (!db) return [];
