@@ -1,4 +1,6 @@
 import { useState, useRef } from "react";
+import { ListCapNotice } from "@/components/common/CommonUI";
+import { LIST_CAPS } from "@shared/listCaps";
 import { friendlyErrorMessage } from "@/lib/errors";
 import { formatAmount, formatBaht, THAI_LOCALE } from "@/lib/format";
 import { prepareSlipImage, SlipFileError } from "@/lib/slipImage";
@@ -156,7 +158,7 @@ export default function GivingInbox() {
 
   const slipsQuery = trpc.givingInbox.list.useQuery({
     status: selectedStatus,
-    limit: 100,
+    limit: LIST_CAPS.lineSlips,
   });
 
   const selectedSlipQuery = trpc.givingInbox.getById.useQuery(
@@ -798,6 +800,14 @@ export default function GivingInbox() {
               </span>
             </div>
 
+            <ListCapNotice
+              shown={slipsQuery.data?.length ?? 0}
+              cap={LIST_CAPS.lineSlips}
+            >
+              แสดง {LIST_CAPS.lineSlips} สลิปล่าสุดในหมวดนี้
+              อาจมีสลิปที่เก่ากว่านี้ซึ่งไม่แสดง
+            </ListCapNotice>
+
             {/* Slip Cards List */}
             {slipsQuery.isLoading ? (
               <div className="rounded-2xl border border-line bg-surface p-12 text-center text-xs font-medium text-ink-3">
@@ -820,7 +830,9 @@ export default function GivingInbox() {
                 </button>
               </div>
             ) : (
-              <div className="space-y-2.5 max-h-[calc(100vh-280px)] overflow-y-auto pr-1">
+              // The list has its own scroll only on wide screens, where it sits
+              // beside the detail panel. On a phone the page scrolls.
+              <div className="space-y-2.5 lg:max-h-[calc(100vh-280px)] lg:overflow-y-auto lg:pr-1">
                 {filteredSlips.map(slip => {
                   const statusConf = STATUS_LABELS[slip.status] || {
                     text: slip.status,

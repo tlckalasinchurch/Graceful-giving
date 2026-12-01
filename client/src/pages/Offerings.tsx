@@ -1,7 +1,10 @@
 import React, { useMemo, useState } from "react";
-import { useDebouncedValue } from "@/hooks/useDebouncedValue";
+import { keepPreviousData } from "@tanstack/react-query";
+import { useLedgerUrlState } from "@/hooks/useLedgerUrlState";
+import { LEDGER_PAGE_SIZES } from "@shared/ledgerPaging";
+import { OFFERINGS_URL_SPEC } from "@/lib/ledgerSpecs";
 import { useLocation } from "wouter";
-import { trpc, type RouterInputs } from "@/lib/trpc";
+import { trpc } from "@/lib/trpc";
 import { AppLayout } from "@/components/layout/AppLayout";
 import {
   EmptyState,
@@ -30,7 +33,6 @@ import {
 import { paymentMethodLabel } from "@shared/categories";
 import { formatThaiDateTime } from "@/lib/format";
 import { saveCsvFile } from "@/lib/csvDownload";
-import { useCursorPagination } from "@/hooks/useCursorPagination";
 import { csvExportErrorMessage, friendlyErrorMessage } from "@/lib/errors";
 import { useAuth } from "@/_core/hooks/useAuth";
 import { canManageFinance } from "@shared/roles";
@@ -42,18 +44,34 @@ import {
 
 const TOAST_KEY = "offerings-list";
 
-type OfferingCursor = NonNullable<
-  Exclude<RouterInputs["offerings"]["paged"], void>["cursor"]
->;
-
 export default function Offerings() {
   const [, setLocation] = useLocation();
   const { user } = useAuth();
   const utils = trpc.useUtils();
   const canCreate = canManageFinance(user);
-  const [searchTerm, setSearchTerm] = useState("");
-  const [categoryFilter, setCategoryFilter] = useState("all");
-  const [periodFilter, setPeriodFilter] = useState<LedgerPeriod>("all");
+  // Search, filters, page size and cursor live in the URL (see the hook).
+  const {
+    search,
+    searchTerm,
+    setSearchTerm,
+    searchPending,
+    filters,
+    size,
+    cursor: activeCursor,
+    pageIndex,
+    hasPrev,
+    isFiltered,
+    setFilter,
+    setSize,
+    clearFilters,
+    nextPage,
+    prevPage,
+    firstPage,
+  } = useLedgerUrlState(OFFERINGS_URL_SPEC);
+  const categoryFilter = filters.category;
+  const setCategoryFilter = (id: string) => setFilter("category", id);
+  const periodFilter = filters.period as LedgerPeriod;
+  const setPeriodFilter = (id: LedgerPeriod) => setFilter("period", id);
   const [selectedVoucher, setSelectedVoucher] = useState<VoucherData | null>(
     null
   );
@@ -64,27 +82,12 @@ export default function Offerings() {
     [periodFilter]
   );
 
-  // Debounced so the input stays responsive but the server sees one request.
-  const search = useDebouncedValue(searchTerm, 300).trim();
-
-  // Cursor paging. A change of filter returns to page 1 (see the hook).
-  const {
-    cursor: activeCursor,
-    pageIndex,
-    hasPrev,
-    next,
-    prev,
-  } = useCursorPagination<OfferingCursor>([
-    search,
-    categoryFilter,
-    periodFilter,
-  ]);
-
   // 1. Server-side Summary Aggregates (Entire filtered dataset via PostgreSQL)
   const {
     data: summaryData,
     isLoading: loadingSummary,
     isError: isSummaryError,
+    isPlaceholderData: summaryIsPlaceholder,
     error: summaryError,
   } = trpc.offerings.summary.useQuery(
     {
@@ -93,7 +96,7 @@ export default function Offerings() {
       category: categoryFilter !== "all" ? (categoryFilter as any) : undefined,
       search: search || undefined,
     },
-    { retry: false }
+    { retry: false, placeholderData: keepPreviousData }
   );
 
   // 2. Server-side Cursor Paginated Offerings
@@ -101,18 +104,19 @@ export default function Offerings() {
     data: pagedData,
     isLoading: loadingPaged,
     isError: isPagedError,
+    isPlaceholderData: pagedIsPlaceholder,
     error: pagedError,
     refetch,
   } = trpc.offerings.paged.useQuery(
     {
-      limit: 50,
+      limit: size,
       cursor: activeCursor ?? undefined,
       fromDate: periodRange.fromDate,
       toDate: periodRange.toDate,
       category: categoryFilter !== "all" ? (categoryFilter as any) : undefined,
       search: search || undefined,
     },
-    { retry: false }
+    { retry: false, placeholderData: keepPreviousData }
   );
 
   const { data: accountsData } = trpc.finance.accounts.useQuery(undefined, {
@@ -124,8 +128,15 @@ export default function Offerings() {
     (id != null && (accountsData ?? []).find(a => a.id === id)?.name) ||
     "ไม่ระบุกองทุน";
 
-  const totalAmount = summaryData?.totalAmount ?? 0;
+  // A figure is shown only when it belongs to the filters on screen. While a
+  // new filter loads, the old rows stay (dimmed) but the totals show a dash.
+  const summaryReady =
+    summaryData !== undefined && !summaryIsPlaceholder && !isSummaryError;
+  const isUpdating = pagedIsPlaceholder || summaryIsPlaceholder;
+  const totalAmount = summaryReady ? summaryData.totalAmount : null;
+  // Pagination keeps the last known count while updating (buttons are off).
   const totalCount = summaryData?.totalCount ?? 0;
+  const readyCount = summaryReady ? summaryData.totalCount : null;
 
   const rawOfferings = pagedData?.items ?? [];
   const hasMore = pagedData?.hasMore ?? false;
@@ -145,13 +156,12 @@ export default function Offerings() {
     }));
   }, [rawOfferings, accountsData]);
 
-  const isFiltered =
-    search !== "" || categoryFilter !== "all" || periodFilter !== "all";
-
   const bannerAmount = totalAmount;
+  const countText =
+    readyCount === null ? "—" : `${readyCount.toLocaleString()} รายการ`;
   const bannerLabel = isFiltered
-    ? `ยอดถวายรวมตามตัวกรอง (${periodRange.label}, ${totalCount.toLocaleString()} รายการ)`
-    : `ยอดถวายรวม (${periodRange.label}, ${totalCount.toLocaleString()} รายการ)`;
+    ? `ยอดถวายรวมตามตัวกรอง (${periodRange.label}, ${countText})`
+    : `ยอดถวายรวม (${periodRange.label}, ${countText})`;
 
   const exportCSV = async () => {
     try {
@@ -197,7 +207,7 @@ export default function Offerings() {
         <div className="flex flex-wrap items-center gap-2">
           <button
             onClick={exportCSV}
-            disabled={isExporting || searchTerm.trim() !== search}
+            disabled={isExporting || searchPending}
             className="btn-secondary min-h-11 px-3.5 text-xs inline-flex items-center gap-1.5 disabled:opacity-50"
           >
             {isExporting ? (
@@ -279,12 +289,16 @@ export default function Offerings() {
             {
               id: "all",
               label: "ทั้งหมด",
-              count: categoryFilter === "all" ? totalCount : undefined,
+              count:
+                categoryFilter === "all"
+                  ? (readyCount ?? undefined)
+                  : undefined,
             },
             ...OFFERING_CATEGORIES.map(c => ({
               id: c.id,
               label: c.label,
-              count: categoryFilter === c.id ? totalCount : undefined,
+              count:
+                categoryFilter === c.id ? (readyCount ?? undefined) : undefined,
             })),
           ]}
           activeFilter={categoryFilter}
@@ -299,7 +313,7 @@ export default function Offerings() {
         <ErrorState
           title="โหลดรายการถวายไม่สำเร็จ"
           description={friendlyErrorMessage(pagedError ?? summaryError)}
-          onRetry={() => void refetch()}
+          onRetry={() => (activeCursor ? firstPage() : void refetch())}
         />
       ) : offerings.length === 0 ? (
         <EmptyState
@@ -317,10 +331,15 @@ export default function Offerings() {
               ? () => setLocation("/offerings/new")
               : undefined
           }
+          secondaryActionText={isFiltered ? "ล้างตัวกรอง" : undefined}
+          onSecondaryAction={isFiltered ? clearFilters : undefined}
         />
       ) : (
         <div className="space-y-4">
-          <div className="bento-card-static divide-y divide-line overflow-hidden">
+          <div
+            className={`bento-card-static divide-y divide-line overflow-hidden transition-opacity ${isUpdating ? "opacity-60" : ""}`}
+            aria-busy={isUpdating}
+          >
             {offerings.map(o => (
               <div
                 key={o.id}
@@ -391,9 +410,12 @@ export default function Offerings() {
             totalCount={totalCount}
             hasPrev={hasPrev}
             hasNext={hasMore}
-            loading={loadingPaged}
-            onPrev={prev}
-            onNext={() => next(pagedData?.nextCursor)}
+            loading={isUpdating}
+            pageSize={size}
+            pageSizes={LEDGER_PAGE_SIZES}
+            onPageSizeChange={setSize}
+            onPrev={prevPage}
+            onNext={() => nextPage(pagedData?.nextCursor)}
             className="pt-2"
           />
         </div>

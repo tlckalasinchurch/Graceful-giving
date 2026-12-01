@@ -5,7 +5,9 @@ import {
   EmptyState,
   ErrorState,
   LoadingSkeleton,
+  ListCapNotice,
 } from "@/components/common/CommonUI";
+import { LIST_CAPS } from "@shared/listCaps";
 import { trpc } from "@/lib/trpc";
 import { CheckCheck } from "lucide-react";
 import { formToast } from "@/lib/formFeedback";
@@ -55,6 +57,13 @@ export default function Notifications() {
       }
     >
       <div className="space-y-6">
+        <ListCapNotice
+          shown={query.data?.length ?? 0}
+          cap={LIST_CAPS.notifications}
+        >
+          แสดง {LIST_CAPS.notifications} การแจ้งเตือนล่าสุด
+          อาจมีรายการที่เก่ากว่านี้ซึ่งไม่แสดง
+        </ListCapNotice>
         {query.isLoading ? (
           <LoadingSkeleton count={4} />
         ) : query.isError ? (

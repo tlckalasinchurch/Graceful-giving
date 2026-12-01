@@ -1,6 +1,7 @@
 import React from "react";
 import { ArrowLeft, ChevronLeft, ChevronRight, Search } from "lucide-react";
 import { formatAmount } from "@/lib/format";
+import { mayBeCut } from "@shared/listCaps";
 import {
   Dialog,
   DialogContent,
@@ -47,8 +48,19 @@ export const EmptyState: React.FC<{
   description: string;
   actionText?: string;
   onAction?: () => void;
+  /** A second, quieter action, such as "clear filters". */
+  secondaryActionText?: string;
+  onSecondaryAction?: () => void;
   className?: string;
-}> = ({ title, description, actionText, onAction, className = "" }) => {
+}> = ({
+  title,
+  description,
+  actionText,
+  onAction,
+  secondaryActionText,
+  onSecondaryAction,
+  className = "",
+}) => {
   return (
     <div
       className={`flex flex-col items-center justify-center space-y-4 rounded-[20px] border border-line bg-surface px-6 py-12 text-center ${className}`}
@@ -65,7 +77,39 @@ export const EmptyState: React.FC<{
           {actionText}
         </button>
       )}
+      {secondaryActionText && onSecondaryAction && (
+        <button
+          type="button"
+          onClick={onSecondaryAction}
+          className="btn-secondary mt-1 min-h-11 rounded-xl px-5 py-2.5 text-sm font-semibold focus-visible:ring-2 focus-visible:ring-brand"
+        >
+          {secondaryActionText}
+        </button>
+      )}
     </div>
+  );
+};
+
+/**
+ * Tells a person that a list may have been cut at its limit. It shows nothing
+ * for a shorter list. It says "may", because a list with exactly this many
+ * rows looks the same as a cut list.
+ */
+export const ListCapNotice: React.FC<{
+  shown: number;
+  cap: number;
+  /** What the list holds and which end it was cut at, as a sentence. */
+  children: React.ReactNode;
+  className?: string;
+}> = ({ shown, cap, children, className = "" }) => {
+  if (!mayBeCut(shown, cap)) return null;
+  return (
+    <p
+      role="status"
+      className={`rounded-xl border border-line bg-paper-2 px-4 py-2.5 text-xs font-medium text-ink-2 ${className}`}
+    >
+      {children}
+    </p>
   );
 };
 
@@ -226,11 +270,33 @@ export const StatusBadge: React.FC<{
 // ─── 4. Money Display ────────────────────────────────────────────────────────
 
 export const MoneyDisplay: React.FC<{
-  amount: number;
+  /**
+   * `null` or `undefined` means the figure is not known yet (loading or
+   * failed). It shows a dash. It never shows ฿0.00, which would read as a
+   * real total.
+   */
+  amount: number | null | undefined;
   type?: "income" | "expense" | "neutral";
   size?: "sm" | "base" | "md" | "lg" | "xl";
   className?: string;
-}> = ({ amount, type = "neutral", size = "md", className = "" }) => {
+}> = ({
+  amount: amountOrNull,
+  type = "neutral",
+  size = "md",
+  className = "",
+}) => {
+  if (amountOrNull == null) {
+    return (
+      <span
+        role="status"
+        aria-label="ยังไม่มียอดให้แสดง"
+        className={`money whitespace-nowrap font-sans text-2xl font-semibold text-ink-3 ${className}`}
+      >
+        —
+      </span>
+    );
+  }
+  const amount = amountOrNull;
   const getColor = () => {
     if (type === "income") return "text-income";
     if (type === "expense") return "text-ink";
@@ -348,6 +414,63 @@ export const Chip: React.FC<
   </button>
 );
 
+/** True when a key press is going into a field the person is typing in. */
+export function isEditingTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  if (target.isContentEditable) return true;
+  // Some environments do not report `isContentEditable`.
+  if (target.closest('[contenteditable]:not([contenteditable="false"])'))
+    return true;
+  const tag = target.tagName;
+  if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return true;
+  const role = target.getAttribute("role");
+  return role === "textbox" || role === "combobox" || role === "searchbox";
+}
+
+/**
+ * Keys for a list's search box, shared by every list page:
+ * "/" focuses the box, as on most sites. It does nothing when the person is
+ * typing in a field, holds a modifier key, composes text with an IME, or has a
+ * dialog open. Esc in the box clears the text first. With nothing to clear,
+ * Esc leaves the box.
+ */
+export function useSearchBoxKeys(
+  value: string,
+  onChange: (next: string) => void
+) {
+  const inputRef = React.useRef<HTMLInputElement>(null);
+
+  React.useEffect(() => {
+    const onDocumentKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== "/" || e.defaultPrevented || e.isComposing) return;
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      if (isEditingTarget(e.target)) return;
+      if (document.querySelector('[role="dialog"], [role="alertdialog"]'))
+        return;
+      const input = inputRef.current;
+      if (!input) return;
+      e.preventDefault();
+      input.focus();
+      input.select();
+    };
+    document.addEventListener("keydown", onDocumentKeyDown);
+    return () => document.removeEventListener("keydown", onDocumentKeyDown);
+  }, []);
+
+  const onKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key !== "Escape" || e.nativeEvent.isComposing) return;
+    if (value !== "") {
+      e.preventDefault();
+      e.stopPropagation();
+      onChange("");
+    } else {
+      e.currentTarget.blur();
+    }
+  };
+
+  return { inputRef, onKeyDown };
+}
+
 // ─── 7. Search and Filter Bar ────────────────────────────────────────────────
 
 export const FilterBar: React.FC<{
@@ -367,6 +490,11 @@ export const FilterBar: React.FC<{
   onFilterChange,
   className = "",
 }) => {
+  const { inputRef, onKeyDown: onInputKeyDown } = useSearchBoxKeys(
+    searchValue,
+    onSearchChange
+  );
+
   return (
     <div className={`min-w-0 space-y-3 ${className}`}>
       {/* Search Input */}
@@ -376,13 +504,24 @@ export const FilterBar: React.FC<{
           aria-hidden="true"
         />
         <input
+          ref={inputRef}
           type="search"
           aria-label={searchPlaceholder}
+          aria-keyshortcuts="/"
           value={searchValue}
           onChange={e => onSearchChange(e.target.value)}
+          onKeyDown={onInputKeyDown}
           placeholder={searchPlaceholder}
           className="min-h-11 w-full rounded-xl border border-line bg-surface py-2 pl-10 pr-4 text-base text-ink transition-colors placeholder-ink-3 hover:border-[var(--field)] focus:border-brand focus-visible:ring-2 focus-visible:ring-brand/20"
         />
+        {searchValue === "" && (
+          <kbd
+            aria-hidden="true"
+            className="pointer-events-none absolute right-3.5 top-1/2 hidden -translate-y-1/2 rounded-md border border-line bg-paper-2 px-1.5 py-0.5 font-sans text-xs text-ink-3 md:inline-block"
+          >
+            /
+          </kbd>
+        )}
       </div>
 
       {/* Filter Tabs / Chips */}
@@ -502,10 +641,16 @@ export const ConfirmDialog: React.FC<{
 // ─── Ledger pagination ───────────────────────────────────────────────────────
 
 export const LedgerPagination: React.FC<{
-  /** Zero for the first page. */
-  pageIndex: number;
+  /**
+   * Zero for the first page. `null` when the person arrived on a later page
+   * by a link, so the page number is not known.
+   */
+  pageIndex: number | null;
   totalCount: number;
   pageSize?: number;
+  /** When given, a page size menu is shown. */
+  pageSizes?: readonly number[];
+  onPageSizeChange?: (size: number) => void;
   hasPrev: boolean;
   hasNext: boolean;
   loading?: boolean;
@@ -516,6 +661,8 @@ export const LedgerPagination: React.FC<{
   pageIndex,
   totalCount,
   pageSize = 50,
+  pageSizes,
+  onPageSizeChange,
   hasPrev,
   hasNext,
   loading = false,
@@ -532,16 +679,45 @@ export const LedgerPagination: React.FC<{
       aria-label="เปลี่ยนหน้ารายการ"
       className={`flex flex-col items-center justify-between gap-3 text-xs font-medium text-ink-2 sm:flex-row ${className}`}
     >
-      <p aria-live="polite">
-        แสดงหน้า <span className="font-semibold text-ink">{pageIndex + 1}</span>{" "}
-        จาก <span className="font-semibold text-ink">{totalPages}</span> หน้า
-        (ข้อมูลทั้งหมด{" "}
-        <span className="font-semibold text-ink">
-          {totalCount.toLocaleString()}
-        </span>{" "}
-        รายการ)
-      </p>
-      <div className="flex items-center gap-2">
+      {pageIndex === null ? (
+        <p aria-live="polite">
+          แสดงต่อจากรายการที่เปิดจากลิงก์ (ข้อมูลทั้งหมด{" "}
+          <span className="font-semibold text-ink">
+            {totalCount.toLocaleString()}
+          </span>{" "}
+          รายการ)
+        </p>
+      ) : (
+        <p aria-live="polite">
+          แสดงหน้า{" "}
+          <span className="font-semibold text-ink">{pageIndex + 1}</span> จาก{" "}
+          <span className="font-semibold text-ink">{totalPages}</span> หน้า
+          (ข้อมูลทั้งหมด{" "}
+          <span className="font-semibold text-ink">
+            {totalCount.toLocaleString()}
+          </span>{" "}
+          รายการ)
+        </p>
+      )}
+      <div className="flex flex-wrap items-center justify-center gap-2">
+        {pageSizes && onPageSizeChange && (
+          <label className="inline-flex items-center gap-2 text-xs font-medium text-ink-2">
+            <span>แสดงต่อหน้า</span>
+            <select
+              aria-label="จำนวนรายการต่อหน้า"
+              value={pageSize}
+              disabled={loading}
+              onChange={e => onPageSizeChange(Number(e.target.value))}
+              className="neo-input min-h-11 w-auto px-3 py-1.5 text-xs font-medium"
+            >
+              {pageSizes.map(n => (
+                <option key={n} value={n}>
+                  {n}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
         <button
           type="button"
           onClick={onPrev}

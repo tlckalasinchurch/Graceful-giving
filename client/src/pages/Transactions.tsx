@@ -1,7 +1,10 @@
 import React, { useMemo, useState } from "react";
-import { useDebouncedValue } from "@/hooks/useDebouncedValue";
+import { keepPreviousData } from "@tanstack/react-query";
+import { useLedgerUrlState } from "@/hooks/useLedgerUrlState";
+import { LEDGER_PAGE_SIZES } from "@shared/ledgerPaging";
+import { TRANSACTIONS_URL_SPEC } from "@/lib/ledgerSpecs";
 import { Link, useLocation } from "wouter";
-import { trpc, type RouterInputs, type RouterOutputs } from "@/lib/trpc";
+import { trpc, type RouterOutputs } from "@/lib/trpc";
 import { AppLayout } from "@/components/layout/AppLayout";
 import {
   ErrorState,
@@ -25,7 +28,6 @@ import { toast } from "sonner";
 import { formToast } from "@/lib/formFeedback";
 import { formatThaiDate } from "@/lib/format";
 import { saveCsvFile } from "@/lib/csvDownload";
-import { useCursorPagination } from "@/hooks/useCursorPagination";
 import { csvExportErrorMessage, friendlyErrorMessage } from "@/lib/errors";
 import {
   expenseCategoryLabel,
@@ -43,51 +45,46 @@ const TOAST_KEY = "transactions-list";
 
 type TransactionItem = RouterOutputs["transactions"]["paged"]["items"][number];
 
-type TransactionCursor = NonNullable<
-  Exclude<RouterInputs["transactions"]["paged"], void>["cursor"]
->;
-
 export default function Transactions() {
   const utils = trpc.useUtils();
   const [, setLocation] = useLocation();
   const { user } = useAuth();
   const canCreate = canManageFinance(user);
-  const [searchTerm, setSearchTerm] = useState("");
-  const [typeFilter, setTypeFilter] = useState("all");
-  const [fundFilter, setFundFilter] = useState("all");
-  const [periodFilter, setPeriodFilter] = useState<LedgerPeriod>("all");
   const [isExporting, setIsExporting] = useState(false);
+
+  // Search, filters, page size and cursor live in the URL (see the hook).
+  const {
+    search,
+    searchTerm,
+    setSearchTerm,
+    searchPending,
+    filters,
+    size,
+    cursor: activeCursor,
+    pageIndex,
+    hasPrev,
+    isFiltered,
+    setFilter,
+    setSize,
+    clearFilters,
+    nextPage,
+    prevPage,
+    firstPage,
+  } = useLedgerUrlState(TRANSACTIONS_URL_SPEC);
+  const typeFilter = filters.type;
+  const fundFilter = filters.fund;
+  const periodFilter = filters.period as LedgerPeriod;
 
   const periodRange = useMemo(
     () => getPeriodDateRange(periodFilter),
     [periodFilter]
   );
 
-  const selectedFundId =
-    fundFilter !== "all" && Number.isInteger(Number(fundFilter))
-      ? Number(fundFilter)
-      : undefined;
+  const selectedFundId = fundFilter !== "all" ? Number(fundFilter) : undefined;
 
-  // Debounced so the input stays responsive but the server sees one request.
-  const search = useDebouncedValue(searchTerm, 300).trim();
-
-  // Each change returns the list to page 1 (see useCursorPagination).
-  const {
-    cursor: activeCursor,
-    pageIndex,
-    hasPrev,
-    next,
-    prev,
-  } = useCursorPagination<TransactionCursor>([
-    search,
-    typeFilter,
-    fundFilter,
-    periodFilter,
-  ]);
-
-  const handlePeriodChange = (p: LedgerPeriod) => setPeriodFilter(p);
-  const handleTypeChange = (t: string) => setTypeFilter(t);
-  const handleFundChange = (f: string) => setFundFilter(f);
+  const handlePeriodChange = (p: LedgerPeriod) => setFilter("period", p);
+  const handleTypeChange = (t: string) => setFilter("type", t);
+  const handleFundChange = (f: string) => setFilter("fund", f);
 
   const { data: accountsData } = trpc.finance.accounts.useQuery(undefined, {
     retry: false,
@@ -99,6 +96,7 @@ export default function Transactions() {
     data: summaryData,
     isLoading: loadingSummary,
     isError: isSummaryError,
+    isPlaceholderData: summaryIsPlaceholder,
     error: summaryError,
   } = trpc.transactions.summary.useQuery(
     {
@@ -108,7 +106,7 @@ export default function Transactions() {
       type: typeFilter as any,
       search: search || undefined,
     },
-    { retry: false }
+    { retry: false, placeholderData: keepPreviousData }
   );
 
   // 2. Server-side Cursor Paginated Transactions
@@ -116,27 +114,41 @@ export default function Transactions() {
     data: pagedData,
     isLoading: loadingPaged,
     isError: isPagedError,
+    isPlaceholderData: pagedIsPlaceholder,
     error: pagedError,
     refetch,
   } = trpc.transactions.paged.useQuery(
     {
-      limit: 50,
-      cursor: activeCursor ?? undefined,
+      limit: size,
+      // The spec for this page makes every cursor carry its `type`.
+      cursor:
+        (activeCursor as {
+          date: Date;
+          id: number;
+          type: "income" | "expense";
+        } | null) ?? undefined,
       fromDate: periodRange.fromDate,
       toDate: periodRange.toDate,
       fundId: selectedFundId,
       type: typeFilter as any,
       search: search || undefined,
     },
-    { retry: false }
+    { retry: false, placeholderData: keepPreviousData }
   );
 
-  const totalIncome = summaryData?.totalIncome ?? 0;
-  const totalExpense = summaryData?.totalExpense ?? 0;
-  const netTotal = summaryData?.netTotal ?? 0;
+  // A figure is shown only when it belongs to the filters on screen. While a
+  // new filter loads, the old rows stay (dimmed) but the totals show a dash.
+  const summaryReady =
+    summaryData !== undefined && !summaryIsPlaceholder && !isSummaryError;
+  const isUpdating = pagedIsPlaceholder || summaryIsPlaceholder;
+  const totalIncome = summaryReady ? summaryData.totalIncome : null;
+  const totalExpense = summaryReady ? summaryData.totalExpense : null;
+  const netTotal = summaryReady ? summaryData.netTotal : null;
+  // Pagination keeps the last known count while updating (buttons are off).
   const totalCount = summaryData?.totalCount ?? 0;
-  const incomeCount = summaryData?.incomeCount ?? 0;
-  const expenseCount = summaryData?.expenseCount ?? 0;
+  const filterTotalCount = summaryReady ? summaryData.totalCount : undefined;
+  const incomeCount = summaryReady ? summaryData.incomeCount : null;
+  const expenseCount = summaryReady ? summaryData.expenseCount : null;
 
   const transactions = pagedData?.items ?? [];
   const hasMore = pagedData?.hasMore ?? false;
@@ -196,7 +208,7 @@ export default function Transactions() {
         <div className="flex flex-wrap items-center gap-2">
           <button
             onClick={handleExport}
-            disabled={isExporting || searchTerm.trim() !== search}
+            disabled={isExporting || searchPending}
             aria-label="ส่งออก CSV"
             className="btn-secondary min-h-11 px-3.5 text-sm disabled:opacity-50 inline-flex items-center gap-1.5"
           >
@@ -292,14 +304,20 @@ export default function Transactions() {
             label: `รายรับ (${periodRange.label})`,
             amount: totalIncome,
             type: "income" as const,
-            note: `${incomeCount.toLocaleString()} รายการ`,
+            note:
+              incomeCount === null
+                ? "—"
+                : `${incomeCount.toLocaleString()} รายการ`,
             tone: "income",
           },
           {
             label: `รายจ่าย (${periodRange.label})`,
             amount: totalExpense,
             type: "expense" as const,
-            note: `${expenseCount.toLocaleString()} รายการ`,
+            note:
+              expenseCount === null
+                ? "—"
+                : `${expenseCount.toLocaleString()} รายการ`,
             tone: "expense",
           },
           {
@@ -353,16 +371,16 @@ export default function Transactions() {
           searchValue={searchTerm}
           onSearchChange={setSearchTerm}
           filters={[
-            { id: "all", label: "ทั้งหมด", count: totalCount },
+            { id: "all", label: "ทั้งหมด", count: filterTotalCount },
             {
               id: "income",
               label: "รายรับ (ถวาย)",
-              count: incomeCount,
+              count: incomeCount ?? undefined,
             },
             {
               id: "expense",
               label: "รายจ่าย",
-              count: expenseCount,
+              count: expenseCount ?? undefined,
             },
           ]}
           activeFilter={typeFilter}
@@ -378,7 +396,9 @@ export default function Transactions() {
           title="โหลดรายการธุรกรรมไม่สำเร็จ"
           description={friendlyErrorMessage(pagedError ?? summaryError)}
           onRetry={() => {
-            void refetch();
+            // A cursor the server refused cannot be retried: start at page 1.
+            if (activeCursor) firstPage();
+            else void refetch();
           }}
         />
       ) : transactions.length === 0 ? (
@@ -387,16 +407,23 @@ export default function Transactions() {
           description="ไม่พบรายการที่ตรงกับเงื่อนไขการค้นหา ลองเปลี่ยนช่วงเวลา คำค้นหา หรือเลือกหมวดหมู่อื่น"
           actionText={canCreate ? "บันทึกการถวายใหม่" : undefined}
           onAction={canCreate ? () => setLocation("/offerings/new") : undefined}
+          secondaryActionText={isFiltered ? "ล้างตัวกรอง" : undefined}
+          onSecondaryAction={isFiltered ? clearFilters : undefined}
         />
       ) : (
-        <div className="bento-card-static overflow-hidden">
+        <div
+          // `overflow-clip` rounds the corners like `overflow-hidden`, but it does not
+          // make a scroll container, so the table header can stick to the page.
+          className={`bento-card-static overflow-clip transition-opacity ${isUpdating ? "opacity-60" : ""}`}
+          aria-busy={isUpdating}
+        >
           {/* DESKTOP TABLE VIEW (Hidden on Mobile) */}
-          <div className="hidden md:block relative overflow-x-auto">
+          <div className="hidden md:block relative overflow-x-auto xl:overflow-x-clip">
             <table className="w-full text-left text-xs sm:text-sm">
               <caption className="sr-only">
                 รายการธุรกรรมรับถวายและรายจ่ายของคริสตจักร
               </caption>
-              <thead className="border-b border-line bg-paper-2 text-xs font-semibold text-ink">
+              <thead className="border-b border-line bg-paper-2 text-xs font-semibold text-ink xl:sticky xl:top-0 xl:z-10">
                 <tr>
                   <th scope="col" className="p-4">
                     วันที่
@@ -427,15 +454,24 @@ export default function Transactions() {
                     <td className="p-4 text-ink-2 font-medium whitespace-nowrap">
                       {formatThaiDate(tx.date)}
                     </td>
-                    <th scope="row" className="p-4 font-medium text-ink">
+                    {/* `w-full max-w-0` lets this column take the room that is
+                        left and cut a long name with "…" instead of growing. */}
+                    <th
+                      scope="row"
+                      className="w-full max-w-0 p-4 text-left font-medium text-ink"
+                    >
                       <Link
                         href={`/transactions/${tx.id}`}
-                        className="rounded-md underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-offset-2"
+                        title={tx.title}
+                        className="block truncate rounded-md underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-offset-2"
                       >
                         {tx.title}
                       </Link>
                       {tx.donorOrPayee && (
-                        <p className="mt-0.5 text-xs font-medium text-ink-3">
+                        <p
+                          title={tx.donorOrPayee}
+                          className="mt-0.5 truncate text-xs font-medium text-ink-3"
+                        >
                           {tx.donorOrPayee}
                           {tx.reference && tx.reference !== "-"
                             ? ` · #${tx.reference}`
@@ -447,7 +483,12 @@ export default function Transactions() {
                       {tx.categoryLabel}
                     </td>
                     <td className="p-4 text-ink-2 font-medium">
-                      {tx.fundName}
+                      <div
+                        className="max-w-[12rem] truncate"
+                        title={tx.fundName}
+                      >
+                        {tx.fundName}
+                      </div>
                     </td>
                     <td className="p-4 text-right">
                       <MoneyDisplay
@@ -514,8 +555,12 @@ export default function Transactions() {
             totalCount={totalCount}
             hasPrev={hasPrev}
             hasNext={hasMore}
-            onPrev={prev}
-            onNext={() => next(pagedData?.nextCursor)}
+            loading={isUpdating}
+            pageSize={size}
+            pageSizes={LEDGER_PAGE_SIZES}
+            onPageSizeChange={setSize}
+            onPrev={prevPage}
+            onNext={() => nextPage(pagedData?.nextCursor)}
             className="border-t border-line bg-paper-2 p-4"
           />
         </div>

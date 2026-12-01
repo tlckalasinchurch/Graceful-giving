@@ -1,7 +1,10 @@
 import React, { useMemo, useState } from "react";
-import { useDebouncedValue } from "@/hooks/useDebouncedValue";
+import { keepPreviousData } from "@tanstack/react-query";
+import { useLedgerUrlState } from "@/hooks/useLedgerUrlState";
+import { LEDGER_PAGE_SIZES } from "@shared/ledgerPaging";
+import { EXPENSES_URL_SPEC } from "@/lib/ledgerSpecs";
 import { Link, useLocation } from "wouter";
-import { trpc, type RouterInputs, type RouterOutputs } from "@/lib/trpc";
+import { trpc, type RouterOutputs } from "@/lib/trpc";
 import { AppLayout } from "@/components/layout/AppLayout";
 import {
   EmptyState,
@@ -14,7 +17,6 @@ import {
 } from "@/components/common/CommonUI";
 import { formatThaiDate } from "@/lib/format";
 import { saveCsvFile } from "@/lib/csvDownload";
-import { useCursorPagination } from "@/hooks/useCursorPagination";
 import { csvExportErrorMessage, friendlyErrorMessage } from "@/lib/errors";
 import {
   Calendar,
@@ -50,9 +52,6 @@ import {
 
 const TOAST_KEY = "expenses-list";
 
-type ExpenseCursor = NonNullable<
-  Exclude<RouterInputs["expenses"]["paged"], void>["cursor"]
->;
 type ExpenseItem = RouterOutputs["expenses"]["paged"]["items"][number];
 
 export default function Expenses() {
@@ -60,9 +59,29 @@ export default function Expenses() {
   const { user } = useAuth();
   const utils = trpc.useUtils();
   const canCreate = canManageFinance(user);
-  const [searchTerm, setSearchTerm] = useState("");
-  const [categoryFilter, setCategoryFilter] = useState("all");
-  const [periodFilter, setPeriodFilter] = useState<LedgerPeriod>("all");
+  // Search, filters, page size and cursor live in the URL (see the hook).
+  const {
+    search,
+    searchTerm,
+    setSearchTerm,
+    searchPending,
+    filters,
+    size,
+    cursor: activeCursor,
+    pageIndex,
+    hasPrev,
+    isFiltered,
+    setFilter,
+    setSize,
+    clearFilters,
+    nextPage,
+    prevPage,
+    firstPage,
+  } = useLedgerUrlState(EXPENSES_URL_SPEC);
+  const categoryFilter = filters.category;
+  const setCategoryFilter = (id: string) => setFilter("category", id);
+  const periodFilter = filters.period as LedgerPeriod;
+  const setPeriodFilter = (id: LedgerPeriod) => setFilter("period", id);
   const [selectedVoucher, setSelectedVoucher] = useState<VoucherData | null>(
     null
   );
@@ -78,22 +97,6 @@ export default function Expenses() {
     [periodFilter]
   );
 
-  // Debounced so the input stays responsive but the server sees one request.
-  const search = useDebouncedValue(searchTerm, 300).trim();
-
-  // Cursor paging. A change of filter returns to page 1 (see the hook).
-  const {
-    cursor: activeCursor,
-    pageIndex,
-    hasPrev,
-    next,
-    prev,
-  } = useCursorPagination<ExpenseCursor>([
-    search,
-    categoryFilter,
-    periodFilter,
-  ]);
-
   const fundsQuery = trpc.finance.accounts.useQuery(undefined, {
     retry: false,
   });
@@ -106,6 +109,7 @@ export default function Expenses() {
     data: summaryData,
     isLoading: loadingSummary,
     isError: isSummaryError,
+    isPlaceholderData: summaryIsPlaceholder,
     error: summaryError,
   } = trpc.expenses.summary.useQuery(
     {
@@ -114,7 +118,7 @@ export default function Expenses() {
       category: categoryFilter !== "all" ? (categoryFilter as any) : undefined,
       search: search || undefined,
     },
-    { retry: false }
+    { retry: false, placeholderData: keepPreviousData }
   );
 
   // 2. Server-side Cursor Paginated Expenses
@@ -122,22 +126,30 @@ export default function Expenses() {
     data: pagedData,
     isLoading: loadingPaged,
     isError: isPagedError,
+    isPlaceholderData: pagedIsPlaceholder,
     error: pagedError,
     refetch,
   } = trpc.expenses.paged.useQuery(
     {
-      limit: 50,
+      limit: size,
       cursor: activeCursor ?? undefined,
       fromDate: periodRange.fromDate,
       toDate: periodRange.toDate,
       category: categoryFilter !== "all" ? (categoryFilter as any) : undefined,
       search: search || undefined,
     },
-    { retry: false }
+    { retry: false, placeholderData: keepPreviousData }
   );
 
-  const totalAmount = summaryData?.totalAmount ?? 0;
+  // A figure is shown only when it belongs to the filters on screen. While a
+  // new filter loads, the old rows stay (dimmed) but the totals show a dash.
+  const summaryReady =
+    summaryData !== undefined && !summaryIsPlaceholder && !isSummaryError;
+  const isUpdating = pagedIsPlaceholder || summaryIsPlaceholder;
+  const totalAmount = summaryReady ? summaryData.totalAmount : null;
+  // Pagination keeps the last known count while updating (buttons are off).
   const totalCount = summaryData?.totalCount ?? 0;
+  const readyCount = summaryReady ? summaryData.totalCount : null;
 
   const rawExpenses = pagedData?.items ?? [];
   const hasMore = pagedData?.hasMore ?? false;
@@ -258,7 +270,7 @@ export default function Expenses() {
         <div className="flex flex-wrap items-center gap-2">
           <button
             onClick={exportCSV}
-            disabled={isExporting || searchTerm.trim() !== search}
+            disabled={isExporting || searchPending}
             className="btn-secondary min-h-11 px-4 text-sm inline-flex items-center gap-1.5 disabled:opacity-50"
           >
             {isExporting ? (
@@ -289,17 +301,21 @@ export default function Expenses() {
           <MetricCard
             label={`รวมรายจ่าย (${periodRange.label})`}
             icon={TrendingDown}
-            note={`${totalCount.toLocaleString()} รายการทั้งหมด`}
+            note={
+              readyCount === null
+                ? "—"
+                : `${readyCount.toLocaleString()} รายการทั้งหมด`
+            }
             tone="expense"
           >
             <MoneyDisplay amount={totalAmount} type="expense" size="lg" />
           </MetricCard>
           <MetricCard
-            label="หมวดที่ใช้จ่ายมากที่สุด"
+            label="หมวดที่ใช้จ่ายมากที่สุด (ในหน้านี้)"
             icon={Receipt}
             note={
               topCategory
-                ? `${topCategory.share.toFixed(0)}% ของรายจ่ายในช่วงที่เลือก`
+                ? `${topCategory.share.toFixed(0)}% ของรายจ่ายในหน้านี้`
                 : "ยังไม่มีข้อมูล"
             }
           >
@@ -363,12 +379,18 @@ export default function Expenses() {
               {
                 label: "ทุกหมวดหมู่",
                 id: "all",
-                count: categoryFilter === "all" ? totalCount : undefined,
+                count:
+                  categoryFilter === "all"
+                    ? (readyCount ?? undefined)
+                    : undefined,
               },
               ...EXPENSE_CATEGORIES.map(c => ({
                 label: c.label,
                 id: c.id,
-                count: categoryFilter === c.id ? totalCount : undefined,
+                count:
+                  categoryFilter === c.id
+                    ? (readyCount ?? undefined)
+                    : undefined,
               })),
             ]}
           />
@@ -381,7 +403,7 @@ export default function Expenses() {
           <ErrorState
             title="โหลดรายการรายจ่ายไม่สำเร็จ"
             description={friendlyErrorMessage(pagedError ?? summaryError)}
-            onRetry={() => void refetch()}
+            onRetry={() => (activeCursor ? firstPage() : void refetch())}
           />
         ) : expenses.length === 0 ? (
           <EmptyState
@@ -391,17 +413,24 @@ export default function Expenses() {
             onAction={
               canCreate ? () => setLocation("/expenses/new") : undefined
             }
+            secondaryActionText={isFiltered ? "ล้างตัวกรอง" : undefined}
+            onSecondaryAction={isFiltered ? clearFilters : undefined}
           />
         ) : (
           <div className="space-y-4">
-            <div className="bento-card-static overflow-hidden">
+            <div
+              // `overflow-clip` rounds the corners like `overflow-hidden`, but it does
+              // not make a scroll container, so the table header can stick.
+              className={`bento-card-static overflow-clip transition-opacity ${isUpdating ? "opacity-60" : ""}`}
+              aria-busy={isUpdating}
+            >
               {/* Desktop Table View */}
-              <div className="hidden md:block relative overflow-x-auto">
+              <div className="hidden md:block relative overflow-x-auto xl:overflow-x-clip">
                 <table className="w-full text-left text-sm text-ink">
                   <caption className="sr-only">
                     รายการรายจ่ายของคริสตจักร พร้อมสถานะและเอกสารประกอบ
                   </caption>
-                  <thead className="border-b border-line bg-paper-2 text-xs font-semibold text-ink">
+                  <thead className="border-b border-line bg-paper-2 text-xs font-semibold text-ink xl:sticky xl:top-0 xl:z-10">
                     <tr>
                       <th scope="col" className="py-3.5 px-5">
                         วันที่
@@ -437,15 +466,19 @@ export default function Expenses() {
                           </td>
                           <th
                             scope="row"
-                            className="max-w-sm py-3.5 px-5 text-left"
+                            className="w-full max-w-0 py-3.5 px-5 text-left"
                           >
                             <Link
                               href={`/transactions/expense-${e.id}`}
+                              title={e.description}
                               className="block truncate rounded-md font-medium text-ink underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-offset-2"
                             >
                               {e.description}
                             </Link>
-                            <p className="truncate text-xs font-medium text-ink-3">
+                            <p
+                              title={`${e.payee} · ${fundName(e.fundId)}`}
+                              className="truncate text-xs font-medium text-ink-3"
+                            >
                               {e.payee} · {fundName(e.fundId)}
                               {e.receiptRef !== "-" && (
                                 <span className="font-mono">
@@ -596,9 +629,12 @@ export default function Expenses() {
               totalCount={totalCount}
               hasPrev={hasPrev}
               hasNext={hasMore}
-              loading={loadingPaged}
-              onPrev={prev}
-              onNext={() => next(pagedData?.nextCursor)}
+              loading={isUpdating}
+              pageSize={size}
+              pageSizes={LEDGER_PAGE_SIZES}
+              onPageSizeChange={setSize}
+              onPrev={prevPage}
+              onNext={() => nextPage(pagedData?.nextCursor)}
               className="pt-2"
             />
           </div>

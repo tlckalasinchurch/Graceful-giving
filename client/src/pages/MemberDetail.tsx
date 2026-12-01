@@ -7,7 +7,9 @@ import {
   ErrorState,
   LoadingSkeleton,
   MoneyDisplay,
+  ListCapNotice,
 } from "@/components/common/CommonUI";
+import { LIST_CAPS, mayBeCut } from "@shared/listCaps";
 import { trpc } from "@/lib/trpc";
 import { HandCoins, Save, Tag } from "lucide-react";
 import { Swal } from "@/lib/sweetalert";
@@ -34,7 +36,7 @@ export default function MemberDetail() {
     { enabled: Number.isInteger(id) && id > 0, retry: false }
   );
   const offeringsQuery = trpc.offerings.list.useQuery(
-    { donorMemberId: id, limit: 500 },
+    { donorMemberId: id, limit: LIST_CAPS.memberGiving },
     {
       enabled: Number.isInteger(id) && id > 0 && canSeeGiving,
       retry: false,
@@ -99,6 +101,9 @@ export default function MemberDetail() {
   useUnsavedChanges(isDirty);
 
   const memberOfferings = offeringsQuery.data ?? [];
+  // The total below adds up the rows that were loaded. If the list was cut,
+  // the sum is only for the newest rows, and the label says so.
+  const givingCut = mayBeCut(memberOfferings.length, LIST_CAPS.memberGiving);
   const totalGiving = useMemo(
     () => memberOfferings.reduce((sum, o) => sum + Number(o.amount), 0),
     [memberOfferings]
@@ -329,7 +334,9 @@ export default function MemberDetail() {
                   </div>
                   <div className="text-right">
                     <span className="block text-xs font-medium text-ink-3">
-                      ยอดถวายสะสม
+                      {givingCut
+                        ? `ยอดจาก ${LIST_CAPS.memberGiving.toLocaleString()} รายการล่าสุด`
+                        : "ยอดถวายสะสม"}
                     </span>
                     <MoneyDisplay
                       amount={totalGiving}
@@ -338,6 +345,15 @@ export default function MemberDetail() {
                     />
                   </div>
                 </div>
+
+                <ListCapNotice
+                  shown={memberOfferings.length}
+                  cap={LIST_CAPS.memberGiving}
+                >
+                  แสดง {LIST_CAPS.memberGiving.toLocaleString()}{" "}
+                  รายการถวายล่าสุด อาจมีรายการที่เก่ากว่านี้ซึ่งไม่แสดง
+                  และยอดด้านบนไม่รวมรายการเหล่านั้น
+                </ListCapNotice>
 
                 {offeringsQuery.isLoading ? (
                   <LoadingSkeleton count={2} />

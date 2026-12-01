@@ -1,5 +1,5 @@
-import { fireEvent, render, screen } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { act, fireEvent, render, screen } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const day = "2026-11-01T00:00:00.000Z";
 const sessions = [
@@ -78,12 +78,17 @@ vi.mock("@/components/layout/AppLayout", () => ({
     </div>
   ),
 }));
-vi.mock("wouter", () => ({ useLocation: () => ["/counting", vi.fn()] }));
+// The real router runs on jsdom's address bar, so URL state is exercised.
+vi.mock("wouter", async () => ({
+  ...(await vi.importActual<object>("wouter")),
+}));
 vi.mock("@/lib/sweetalert", () => ({ Swal: { confirm: vi.fn() } }));
 
 import Counting from "./Counting";
 
 describe("Counting list", () => {
+  beforeEach(() => window.history.replaceState(null, "", "/counting"));
+
   it("offers 'continue' for the open round and 'summary' for posted and closed ones", () => {
     render(<Counting />);
     expect(screen.getAllByRole("button", { name: /นับต่อ/ })).toHaveLength(2);
@@ -117,5 +122,62 @@ describe("Counting list", () => {
     fireEvent.click(screen.getByRole("button", { name: "ล้างคำค้นหา" }));
     expect((box as HTMLInputElement).value).toBe("");
     expect(screen.getAllByRole("button", { name: /ดูสรุป/ })).toHaveLength(2);
+  });
+
+  it("keeps the tab in the URL and the search out of it", async () => {
+    vi.useFakeTimers();
+    try {
+      render(<Counting />);
+      fireEvent.click(
+        screen.getByRole("button", { name: /ปิดรอบเสร็จสมบูรณ์/ })
+      );
+      expect(new URLSearchParams(window.location.search).get("tab")).toBe(
+        "completed"
+      );
+      fireEvent.change(
+        screen.getByRole("textbox", { name: "ค้นหารอบนับเงิน" }),
+        {
+          target: { value: "ขาด" },
+        }
+      );
+      act(() => vi.advanceTimersByTime(250));
+      const params = new URLSearchParams(window.location.search);
+      expect(params.get("tab")).toBe("completed");
+      expect(params.has("q")).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("opens with the tab from the URL, drops an old q and ignores a bad tab", () => {
+    window.history.replaceState(
+      null,
+      "",
+      "/counting?tab=completed&q=%E0%B8%82%E0%B8%B2%E0%B8%94"
+    );
+    const { unmount } = render(<Counting />);
+    expect(
+      screen.getByRole("textbox", { name: "ค้นหารอบนับเงิน" })
+    ).toHaveValue("");
+    expect(
+      screen.getByRole("button", { name: /ปิดรอบเสร็จสมบูรณ์/, pressed: true })
+    ).toBeTruthy();
+    expect(new URLSearchParams(window.location.search).has("q")).toBe(false);
+    unmount();
+    window.history.replaceState(null, "", "/counting?tab=hack");
+    render(<Counting />);
+    expect(
+      screen.getByRole("button", { name: /ทั้งหมด/, pressed: true })
+    ).toBeTruthy();
+  });
+
+  it("'/' focuses the search and Esc clears it", () => {
+    render(<Counting />);
+    const box = screen.getByRole("textbox", { name: "ค้นหารอบนับเงิน" });
+    fireEvent.keyDown(document.body, { key: "/" });
+    expect(box).toHaveFocus();
+    fireEvent.change(box, { target: { value: "รอบ" } });
+    fireEvent.keyDown(box, { key: "Escape" });
+    expect(box).toHaveValue("");
   });
 });
