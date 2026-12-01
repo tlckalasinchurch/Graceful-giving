@@ -1,4 +1,6 @@
 import React, { useMemo, useState } from "react";
+import { useLedgerUrlState } from "@/hooks/useLedgerUrlState";
+import { MEMBERS_URL_SPEC } from "@/lib/ledgerSpecs";
 import { useSubmitLock } from "@/hooks/useSubmitLock";
 import { useLocation } from "wouter";
 import { AppLayout } from "@/components/layout/AppLayout";
@@ -27,8 +29,18 @@ const MEMBER_STATUS_LABEL: Record<string, string> = {
 export default function Members() {
   const [, setLocation] = useLocation();
   const [showCreate, setShowCreate] = useState(false);
-  const [searchTerm, setSearchTerm] = useState("");
-  const [statusFilter, setStatusFilter] = useState("all");
+  // Search and status live in the URL. The list is filtered in the browser,
+  // so it follows the typed text at once (no wait for the URL).
+  const {
+    searchTerm,
+    setSearchTerm,
+    filters,
+    setFilter,
+    isFiltered,
+    clearFilters,
+  } = useLedgerUrlState(MEMBERS_URL_SPEC);
+  const statusFilter = filters.status;
+  const setStatusFilter = (id: string) => setFilter("status", id);
   const [name, setName] = useState("");
   const [envelopeNo, setEnvelopeNo] = useState("");
   const [phone, setPhone] = useState("");
@@ -257,6 +269,8 @@ export default function Members() {
           <EmptyState
             title="ไม่พบสมาชิกตามคำค้นหา"
             description="ลองเปลี่ยนคำค้นหาหรือตัวกรองสถานะใหม่"
+            secondaryActionText={isFiltered ? "ล้างตัวกรอง" : undefined}
+            onSecondaryAction={isFiltered ? clearFilters : undefined}
           />
         ) : (
           <div className="grid gap-4 md:grid-cols-2">

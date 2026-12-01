@@ -1,4 +1,7 @@
 import React, { useMemo, useState } from "react";
+import { useLedgerUrlState } from "@/hooks/useLedgerUrlState";
+import { COUNTING_URL_SPEC } from "@/lib/ledgerSpecs";
+import { useSearchBoxKeys } from "@/components/common/CommonUI";
 import { useSubmitLock } from "@/hooks/useSubmitLock";
 import { isOpenSession } from "./countingStatus";
 import { useLocation } from "wouter";
@@ -58,8 +61,16 @@ export default function Counting() {
   const [showCreate, setShowCreate] = useState(false);
   const [serviceDate, setServiceDate] = useState(lastSunday());
   const [notes, setNotes] = useState("");
-  const [activeTab, setActiveTab] = useState<FilterTab>("all");
-  const [searchQuery, setSearchQuery] = useState("");
+  // Tab and search live in the URL. The list is filtered in the browser.
+  const {
+    searchTerm: searchQuery,
+    setSearchTerm: setSearchQuery,
+    filters: urlFilters,
+    setFilter: setUrlFilter,
+  } = useLedgerUrlState(COUNTING_URL_SPEC);
+  const activeTab = urlFilters.tab as FilterTab;
+  const setActiveTab = (tab: FilterTab) => setUrlFilter("tab", tab);
+  const searchKeys = useSearchBoxKeys(searchQuery, setSearchQuery);
 
   const sessionsQuery = trpc.counting.list.useQuery(undefined, {
     retry: false,
@@ -344,6 +355,9 @@ export default function Counting() {
           <div className="relative min-w-[220px]">
             <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-ink-3" />
             <input
+              ref={searchKeys.inputRef}
+              onKeyDown={searchKeys.onKeyDown}
+              aria-keyshortcuts="/"
               type="text"
               value={searchQuery}
               onChange={e => setSearchQuery(e.target.value)}
@@ -392,7 +406,7 @@ export default function Counting() {
                   ? "ไม่มีรอบที่ค้างอยู่ ทุกรอบได้รับการปิดรอบเรียบร้อยแล้ว"
                   : "ยังไม่มีรอบที่ปิดบัญชีเสร็จสมบูรณ์"}
             </p>
-            {activeTab !== "all" && (
+            {(activeTab !== "all" || searchQuery !== "") && (
               <button
                 type="button"
                 onClick={() => {
@@ -401,7 +415,7 @@ export default function Counting() {
                 }}
                 className="mt-4 min-h-11 px-3 text-sm font-semibold text-brand hover:underline"
               >
-                ดูทุกรอบทั้งหมด
+                ล้างตัวกรอง
               </button>
             )}
           </div>

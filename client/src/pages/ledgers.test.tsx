@@ -62,8 +62,9 @@ vi.mock("@/components/finance/VoucherModal", () => ({
 vi.mock("@/components/finance/ReceiptPreviewModal", () => ({
   ReceiptPreviewModal: () => null,
 }));
-vi.mock("wouter", () => ({
-  useLocation: () => ["/", vi.fn()],
+// The real router runs on jsdom's address bar, so URL state is exercised.
+vi.mock("wouter", async () => ({
+  ...(await vi.importActual<object>("wouter")),
   Link: ({ children, href }: any) => <a href={href}>{children}</a>,
 }));
 vi.mock("sonner", () => ({
@@ -88,6 +89,8 @@ const pages: Array<{
   Page: React.ComponentType;
   item: Item;
   exportButton: RegExp;
+  /** What the server returns as `nextCursor` for this ledger. */
+  nextCursor: Record<string, unknown>;
 }> = [
   {
     name: "Expenses",
@@ -106,6 +109,7 @@ const pages: Array<{
       receiptUrl: null,
     },
     exportButton: /ส่งออก/,
+    nextCursor: { date: day, id: 1 },
   },
   {
     name: "Offerings",
@@ -122,6 +126,7 @@ const pages: Array<{
       notes: null,
     },
     exportButton: /ส่งออก/,
+    nextCursor: { date: day, id: 1 },
   },
   {
     name: "Transactions",
@@ -139,104 +144,117 @@ const pages: Array<{
       status: "active",
     },
     exportButton: /ส่งออก|CSV/,
+    nextCursor: { date: day, id: 1, type: "income" },
   },
 ];
 
-describe.each(pages)("$name ledger", ({ Page, item, exportButton }) => {
-  beforeEach(() => {
-    h.inputs.length = 0;
-    h.exportFetch.mockReset();
-    h.toastInfo.mockClear();
-    h.toastSuccess.mockClear();
-    h.saved.mockClear();
-    h.summary = {
-      data: {
-        totalAmount: 500,
-        totalCount: 120,
-        totalIncome: 500,
-        totalExpense: 0,
-        netTotal: 500,
-        incomeCount: 120,
-        expenseCount: 0,
-      },
-      isLoading: false,
-      isError: false,
-      error: null,
-    };
-    h.paged = {
-      data: { items: [item], hasMore: true, nextCursor: { date: day, id: 1 } },
-      isLoading: false,
-      isError: false,
-      error: null,
-      refetch: vi.fn(),
-    };
-  });
+describe.each(pages)(
+  "$name ledger",
+  ({ Page, item, exportButton, nextCursor }) => {
+    beforeEach(() => {
+      window.history.replaceState(null, "", "/");
+      h.inputs.length = 0;
+      h.exportFetch.mockReset();
+      h.toastInfo.mockClear();
+      h.toastSuccess.mockClear();
+      h.saved.mockClear();
+      h.summary = {
+        data: {
+          totalAmount: 500,
+          totalCount: 120,
+          totalIncome: 500,
+          totalExpense: 0,
+          netTotal: 500,
+          incomeCount: 120,
+          expenseCount: 0,
+        },
+        isLoading: false,
+        isError: false,
+        error: null,
+      };
+      h.paged = {
+        data: { items: [item], hasMore: true, nextCursor },
+        isLoading: false,
+        isError: false,
+        error: null,
+        refetch: vi.fn(),
+      };
+    });
 
-  it("shows the real reason and a retry button when the list fails", () => {
-    h.paged = {
-      ...h.paged,
-      data: undefined,
-      isError: true,
-      error: { data: { code: "FORBIDDEN" }, message: "forbidden" },
-    };
-    render(<Page />);
-    expect(screen.getByRole("alert")).toBeTruthy();
-    // Not the old fixed "database connection failed" text.
-    expect(screen.queryByText(/เชื่อมต่อฐานข้อมูลไม่สำเร็จ/)).toBeNull();
-    expect(screen.getByText(/ไม่มีสิทธิ์/)).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "ลองใหม่" }));
-    expect(h.paged.refetch).toHaveBeenCalledTimes(1);
-  });
-
-  it("pages with the cursor from the server and goes back to page 1", () => {
-    render(<Page />);
-    expect(h.inputs.at(-1).cursor).toBeUndefined();
-    expect(screen.getByRole("button", { name: /ก่อนหน้า/ })).toHaveProperty(
-      "disabled",
-      true
-    );
-    fireEvent.click(screen.getByRole("button", { name: /ถัดไป/ }));
-    expect(h.inputs.at(-1).cursor).toEqual({ date: day, id: 1 });
-    fireEvent.click(screen.getByRole("button", { name: /ก่อนหน้า/ }));
-    expect(h.inputs.at(-1).cursor).toBeUndefined();
-  });
-
-  it("returns to page 1 when the search text changes", () => {
-    vi.useFakeTimers();
-    try {
+    it("shows the real reason and a retry button when the list fails", () => {
+      h.paged = {
+        ...h.paged,
+        data: undefined,
+        isError: true,
+        error: { data: { code: "FORBIDDEN" }, message: "forbidden" },
+      };
       render(<Page />);
-      fireEvent.click(screen.getByRole("button", { name: /ถัดไป/ }));
-      expect(h.inputs.at(-1).cursor).toBeDefined();
-      fireEvent.change(screen.getByRole("searchbox"), {
-        target: { value: "สม" },
-      });
-      act(() => vi.advanceTimersByTime(300));
+      expect(screen.getByRole("alert")).toBeTruthy();
+      // Not the old fixed "database connection failed" text.
+      expect(screen.queryByText(/เชื่อมต่อฐานข้อมูลไม่สำเร็จ/)).toBeNull();
+      expect(screen.getByText(/ไม่มีสิทธิ์/)).toBeTruthy();
+      fireEvent.click(screen.getByRole("button", { name: "ลองใหม่" }));
+      expect(h.paged.refetch).toHaveBeenCalledTimes(1);
+    });
+
+    it("pages with the cursor from the server and goes back to page 1", async () => {
+      render(<Page />);
       expect(h.inputs.at(-1).cursor).toBeUndefined();
-      expect(h.inputs.at(-1).search).toBe("สม");
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
-  it("downloads nothing and says so when the export has no rows", async () => {
-    h.exportFetch.mockResolvedValue({ csv: "", rowCount: 0 });
-    render(<Page />);
-    await act(async () => {
-      fireEvent.click(screen.getAllByRole("button", { name: exportButton })[0]);
+      expect(screen.getByRole("button", { name: /ก่อนหน้า/ })).toHaveProperty(
+        "disabled",
+        true
+      );
+      fireEvent.click(screen.getByRole("button", { name: /ถัดไป/ }));
+      expect(h.inputs.at(-1).cursor).toEqual(nextCursor);
+      // The cursor is in the address bar, so a refresh or a shared link works.
+      expect(window.location.search).toContain("cursor=");
+      fireEvent.click(screen.getByRole("button", { name: /ก่อนหน้า/ }));
+      // Prev is the browser's Back, which finishes after a moment.
+      await waitFor(() => expect(h.inputs.at(-1).cursor).toBeUndefined());
+      expect(window.location.search).not.toContain("cursor=");
     });
-    await waitFor(() => expect(h.toastInfo).toHaveBeenCalledTimes(1));
-    expect(h.saved).not.toHaveBeenCalled();
-    expect(h.toastSuccess).not.toHaveBeenCalled();
-  });
 
-  it("downloads one file when the export has rows", async () => {
-    h.exportFetch.mockResolvedValue({ csv: "a,b", rowCount: 3 });
-    render(<Page />);
-    await act(async () => {
-      fireEvent.click(screen.getAllByRole("button", { name: exportButton })[0]);
+    it("returns to page 1 when the search text changes", () => {
+      vi.useFakeTimers();
+      try {
+        render(<Page />);
+        fireEvent.click(screen.getByRole("button", { name: /ถัดไป/ }));
+        expect(h.inputs.at(-1).cursor).toBeDefined();
+        fireEvent.change(screen.getByRole("searchbox"), {
+          target: { value: "สม" },
+        });
+        act(() => vi.advanceTimersByTime(300));
+        expect(h.inputs.at(-1).cursor).toBeUndefined();
+        expect(h.inputs.at(-1).search).toBe("สม");
+      } finally {
+        vi.useRealTimers();
+      }
     });
-    await waitFor(() => expect(h.saved).toHaveBeenCalledTimes(1));
-    expect(h.saved.mock.calls[0][0]).toBe("a,b");
-    expect(h.saved.mock.calls[0][1]).toMatch(/\.csv$/);
-  });
-});
+
+    it("downloads nothing and says so when the export has no rows", async () => {
+      h.exportFetch.mockResolvedValue({ csv: "", rowCount: 0 });
+      render(<Page />);
+      await act(async () => {
+        fireEvent.click(
+          screen.getAllByRole("button", { name: exportButton })[0]
+        );
+      });
+      await waitFor(() => expect(h.toastInfo).toHaveBeenCalledTimes(1));
+      expect(h.saved).not.toHaveBeenCalled();
+      expect(h.toastSuccess).not.toHaveBeenCalled();
+    });
+
+    it("downloads one file when the export has rows", async () => {
+      h.exportFetch.mockResolvedValue({ csv: "a,b", rowCount: 3 });
+      render(<Page />);
+      await act(async () => {
+        fireEvent.click(
+          screen.getAllByRole("button", { name: exportButton })[0]
+        );
+      });
+      await waitFor(() => expect(h.saved).toHaveBeenCalledTimes(1));
+      expect(h.saved.mock.calls[0][0]).toBe("a,b");
+      expect(h.saved.mock.calls[0][1]).toMatch(/\.csv$/);
+    });
+  }
+);

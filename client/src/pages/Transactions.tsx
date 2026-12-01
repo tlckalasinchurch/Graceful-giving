@@ -1,8 +1,10 @@
 import React, { useMemo, useState } from "react";
 import { keepPreviousData } from "@tanstack/react-query";
-import { useDebouncedValue } from "@/hooks/useDebouncedValue";
+import { useLedgerUrlState } from "@/hooks/useLedgerUrlState";
+import { LEDGER_PAGE_SIZES } from "@shared/ledgerPaging";
+import { TRANSACTIONS_URL_SPEC } from "@/lib/ledgerSpecs";
 import { Link, useLocation } from "wouter";
-import { trpc, type RouterInputs, type RouterOutputs } from "@/lib/trpc";
+import { trpc, type RouterOutputs } from "@/lib/trpc";
 import { AppLayout } from "@/components/layout/AppLayout";
 import {
   ErrorState,
@@ -26,7 +28,6 @@ import { toast } from "sonner";
 import { formToast } from "@/lib/formFeedback";
 import { formatThaiDate } from "@/lib/format";
 import { saveCsvFile } from "@/lib/csvDownload";
-import { useCursorPagination } from "@/hooks/useCursorPagination";
 import { csvExportErrorMessage, friendlyErrorMessage } from "@/lib/errors";
 import {
   expenseCategoryLabel,
@@ -44,51 +45,46 @@ const TOAST_KEY = "transactions-list";
 
 type TransactionItem = RouterOutputs["transactions"]["paged"]["items"][number];
 
-type TransactionCursor = NonNullable<
-  Exclude<RouterInputs["transactions"]["paged"], void>["cursor"]
->;
-
 export default function Transactions() {
   const utils = trpc.useUtils();
   const [, setLocation] = useLocation();
   const { user } = useAuth();
   const canCreate = canManageFinance(user);
-  const [searchTerm, setSearchTerm] = useState("");
-  const [typeFilter, setTypeFilter] = useState("all");
-  const [fundFilter, setFundFilter] = useState("all");
-  const [periodFilter, setPeriodFilter] = useState<LedgerPeriod>("all");
   const [isExporting, setIsExporting] = useState(false);
+
+  // Search, filters, page size and cursor live in the URL (see the hook).
+  const {
+    search,
+    searchTerm,
+    setSearchTerm,
+    searchPending,
+    filters,
+    size,
+    cursor: activeCursor,
+    pageIndex,
+    hasPrev,
+    isFiltered,
+    setFilter,
+    setSize,
+    clearFilters,
+    nextPage,
+    prevPage,
+    firstPage,
+  } = useLedgerUrlState(TRANSACTIONS_URL_SPEC);
+  const typeFilter = filters.type;
+  const fundFilter = filters.fund;
+  const periodFilter = filters.period as LedgerPeriod;
 
   const periodRange = useMemo(
     () => getPeriodDateRange(periodFilter),
     [periodFilter]
   );
 
-  const selectedFundId =
-    fundFilter !== "all" && Number.isInteger(Number(fundFilter))
-      ? Number(fundFilter)
-      : undefined;
+  const selectedFundId = fundFilter !== "all" ? Number(fundFilter) : undefined;
 
-  // Debounced so the input stays responsive but the server sees one request.
-  const search = useDebouncedValue(searchTerm, 300).trim();
-
-  // Each change returns the list to page 1 (see useCursorPagination).
-  const {
-    cursor: activeCursor,
-    pageIndex,
-    hasPrev,
-    next,
-    prev,
-  } = useCursorPagination<TransactionCursor>([
-    search,
-    typeFilter,
-    fundFilter,
-    periodFilter,
-  ]);
-
-  const handlePeriodChange = (p: LedgerPeriod) => setPeriodFilter(p);
-  const handleTypeChange = (t: string) => setTypeFilter(t);
-  const handleFundChange = (f: string) => setFundFilter(f);
+  const handlePeriodChange = (p: LedgerPeriod) => setFilter("period", p);
+  const handleTypeChange = (t: string) => setFilter("type", t);
+  const handleFundChange = (f: string) => setFilter("fund", f);
 
   const { data: accountsData } = trpc.finance.accounts.useQuery(undefined, {
     retry: false,
@@ -123,8 +119,14 @@ export default function Transactions() {
     refetch,
   } = trpc.transactions.paged.useQuery(
     {
-      limit: 50,
-      cursor: activeCursor ?? undefined,
+      limit: size,
+      // The spec for this page makes every cursor carry its `type`.
+      cursor:
+        (activeCursor as {
+          date: Date;
+          id: number;
+          type: "income" | "expense";
+        } | null) ?? undefined,
       fromDate: periodRange.fromDate,
       toDate: periodRange.toDate,
       fundId: selectedFundId,
@@ -139,18 +141,6 @@ export default function Transactions() {
   const summaryReady =
     summaryData !== undefined && !summaryIsPlaceholder && !isSummaryError;
   const isUpdating = pagedIsPlaceholder || summaryIsPlaceholder;
-  const isFiltered =
-    search !== "" ||
-    typeFilter !== "all" ||
-    fundFilter !== "all" ||
-    periodFilter !== "all";
-  const clearFilters = () => {
-    setSearchTerm("");
-    setTypeFilter("all");
-    setFundFilter("all");
-    setPeriodFilter("all");
-  };
-
   const totalIncome = summaryReady ? summaryData.totalIncome : null;
   const totalExpense = summaryReady ? summaryData.totalExpense : null;
   const netTotal = summaryReady ? summaryData.netTotal : null;
@@ -218,7 +208,7 @@ export default function Transactions() {
         <div className="flex flex-wrap items-center gap-2">
           <button
             onClick={handleExport}
-            disabled={isExporting || searchTerm.trim() !== search}
+            disabled={isExporting || searchPending}
             aria-label="ส่งออก CSV"
             className="btn-secondary min-h-11 px-3.5 text-sm disabled:opacity-50 inline-flex items-center gap-1.5"
           >
@@ -406,7 +396,9 @@ export default function Transactions() {
           title="โหลดรายการธุรกรรมไม่สำเร็จ"
           description={friendlyErrorMessage(pagedError ?? summaryError)}
           onRetry={() => {
-            void refetch();
+            // A cursor the server refused cannot be retried: start at page 1.
+            if (activeCursor) firstPage();
+            else void refetch();
           }}
         />
       ) : transactions.length === 0 ? (
@@ -548,8 +540,11 @@ export default function Transactions() {
             hasPrev={hasPrev}
             hasNext={hasMore}
             loading={isUpdating}
-            onPrev={prev}
-            onNext={() => next(pagedData?.nextCursor)}
+            pageSize={size}
+            pageSizes={LEDGER_PAGE_SIZES}
+            onPageSizeChange={setSize}
+            onPrev={prevPage}
+            onNext={() => nextPage(pagedData?.nextCursor)}
             className="border-t border-line bg-paper-2 p-4"
           />
         </div>

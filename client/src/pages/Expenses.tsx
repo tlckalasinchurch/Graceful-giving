@@ -1,8 +1,10 @@
 import React, { useMemo, useState } from "react";
 import { keepPreviousData } from "@tanstack/react-query";
-import { useDebouncedValue } from "@/hooks/useDebouncedValue";
+import { useLedgerUrlState } from "@/hooks/useLedgerUrlState";
+import { LEDGER_PAGE_SIZES } from "@shared/ledgerPaging";
+import { EXPENSES_URL_SPEC } from "@/lib/ledgerSpecs";
 import { Link, useLocation } from "wouter";
-import { trpc, type RouterInputs, type RouterOutputs } from "@/lib/trpc";
+import { trpc, type RouterOutputs } from "@/lib/trpc";
 import { AppLayout } from "@/components/layout/AppLayout";
 import {
   EmptyState,
@@ -15,7 +17,6 @@ import {
 } from "@/components/common/CommonUI";
 import { formatThaiDate } from "@/lib/format";
 import { saveCsvFile } from "@/lib/csvDownload";
-import { useCursorPagination } from "@/hooks/useCursorPagination";
 import { csvExportErrorMessage, friendlyErrorMessage } from "@/lib/errors";
 import {
   Calendar,
@@ -51,9 +52,6 @@ import {
 
 const TOAST_KEY = "expenses-list";
 
-type ExpenseCursor = NonNullable<
-  Exclude<RouterInputs["expenses"]["paged"], void>["cursor"]
->;
 type ExpenseItem = RouterOutputs["expenses"]["paged"]["items"][number];
 
 export default function Expenses() {
@@ -61,9 +59,29 @@ export default function Expenses() {
   const { user } = useAuth();
   const utils = trpc.useUtils();
   const canCreate = canManageFinance(user);
-  const [searchTerm, setSearchTerm] = useState("");
-  const [categoryFilter, setCategoryFilter] = useState("all");
-  const [periodFilter, setPeriodFilter] = useState<LedgerPeriod>("all");
+  // Search, filters, page size and cursor live in the URL (see the hook).
+  const {
+    search,
+    searchTerm,
+    setSearchTerm,
+    searchPending,
+    filters,
+    size,
+    cursor: activeCursor,
+    pageIndex,
+    hasPrev,
+    isFiltered,
+    setFilter,
+    setSize,
+    clearFilters,
+    nextPage,
+    prevPage,
+    firstPage,
+  } = useLedgerUrlState(EXPENSES_URL_SPEC);
+  const categoryFilter = filters.category;
+  const setCategoryFilter = (id: string) => setFilter("category", id);
+  const periodFilter = filters.period as LedgerPeriod;
+  const setPeriodFilter = (id: LedgerPeriod) => setFilter("period", id);
   const [selectedVoucher, setSelectedVoucher] = useState<VoucherData | null>(
     null
   );
@@ -78,22 +96,6 @@ export default function Expenses() {
     () => getPeriodDateRange(periodFilter),
     [periodFilter]
   );
-
-  // Debounced so the input stays responsive but the server sees one request.
-  const search = useDebouncedValue(searchTerm, 300).trim();
-
-  // Cursor paging. A change of filter returns to page 1 (see the hook).
-  const {
-    cursor: activeCursor,
-    pageIndex,
-    hasPrev,
-    next,
-    prev,
-  } = useCursorPagination<ExpenseCursor>([
-    search,
-    categoryFilter,
-    periodFilter,
-  ]);
 
   const fundsQuery = trpc.finance.accounts.useQuery(undefined, {
     retry: false,
@@ -129,7 +131,7 @@ export default function Expenses() {
     refetch,
   } = trpc.expenses.paged.useQuery(
     {
-      limit: 50,
+      limit: size,
       cursor: activeCursor ?? undefined,
       fromDate: periodRange.fromDate,
       toDate: periodRange.toDate,
@@ -259,13 +261,6 @@ export default function Expenses() {
 
   const isLoading = loadingSummary || loadingPaged;
   const isError = isSummaryError || isPagedError;
-  const isFiltered =
-    search !== "" || categoryFilter !== "all" || periodFilter !== "all";
-  const clearFilters = () => {
-    setSearchTerm("");
-    setCategoryFilter("all");
-    setPeriodFilter("all");
-  };
 
   return (
     <AppLayout
@@ -275,7 +270,7 @@ export default function Expenses() {
         <div className="flex flex-wrap items-center gap-2">
           <button
             onClick={exportCSV}
-            disabled={isExporting || searchTerm.trim() !== search}
+            disabled={isExporting || searchPending}
             className="btn-secondary min-h-11 px-4 text-sm inline-flex items-center gap-1.5 disabled:opacity-50"
           >
             {isExporting ? (
@@ -384,12 +379,18 @@ export default function Expenses() {
               {
                 label: "ทุกหมวดหมู่",
                 id: "all",
-                count: categoryFilter === "all" ? totalCount : undefined,
+                count:
+                  categoryFilter === "all"
+                    ? (readyCount ?? undefined)
+                    : undefined,
               },
               ...EXPENSE_CATEGORIES.map(c => ({
                 label: c.label,
                 id: c.id,
-                count: categoryFilter === c.id ? totalCount : undefined,
+                count:
+                  categoryFilter === c.id
+                    ? (readyCount ?? undefined)
+                    : undefined,
               })),
             ]}
           />
@@ -402,7 +403,7 @@ export default function Expenses() {
           <ErrorState
             title="โหลดรายการรายจ่ายไม่สำเร็จ"
             description={friendlyErrorMessage(pagedError ?? summaryError)}
-            onRetry={() => void refetch()}
+            onRetry={() => (activeCursor ? firstPage() : void refetch())}
           />
         ) : expenses.length === 0 ? (
           <EmptyState
@@ -623,8 +624,11 @@ export default function Expenses() {
               hasPrev={hasPrev}
               hasNext={hasMore}
               loading={isUpdating}
-              onPrev={prev}
-              onNext={() => next(pagedData?.nextCursor)}
+              pageSize={size}
+              pageSizes={LEDGER_PAGE_SIZES}
+              onPageSizeChange={setSize}
+              onPrev={prevPage}
+              onNext={() => nextPage(pagedData?.nextCursor)}
               className="pt-2"
             />
           </div>

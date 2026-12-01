@@ -1,5 +1,12 @@
 import { COOKIE_NAME } from "@shared/const";
 import { z } from "zod";
+import {
+  DEFAULT_LEDGER_PAGE_SIZE,
+  ledgerCursorSchema,
+  ledgerLimitSchema,
+  ledgerSearchSchema,
+  transactionCursorSchema,
+} from "@shared/ledgerPaging";
 import { getSessionCookieOptions } from "./_core/cookies";
 import { systemRouter } from "./_core/systemRouter";
 import { protectedProcedure, publicProcedure, router } from "./_core/trpc";
@@ -992,7 +999,7 @@ export const appRouter = router({
             fundId: z.number().int().positive().optional(),
             category: offeringCategory.optional(),
             donorMemberId: z.number().int().positive().optional(),
-            search: z.string().trim().optional(),
+            search: ledgerSearchSchema,
           })
           .optional()
       )
@@ -1018,7 +1025,7 @@ export const appRouter = router({
             fundId: z.number().int().positive().optional(),
             category: offeringCategory.optional(),
             donorMemberId: z.number().int().positive().optional(),
-            search: z.string().trim().optional(),
+            search: ledgerSearchSchema,
           })
           .optional()
       )
@@ -1037,25 +1044,20 @@ export const appRouter = router({
       .input(
         z
           .object({
-            limit: z.number().int().min(1).max(200).default(50),
-            cursor: z
-              .object({
-                date: z.coerce.date(),
-                id: z.number().int().positive(),
-              })
-              .optional(),
+            limit: ledgerLimitSchema,
+            cursor: ledgerCursorSchema.optional(),
             fromDate: z.coerce.date().optional(),
             toDate: z.coerce.date().optional(),
             fundId: z.number().int().positive().optional(),
             category: offeringCategory.optional(),
             donorMemberId: z.number().int().positive().optional(),
-            search: z.string().trim().optional(),
+            search: ledgerSearchSchema,
           })
           .optional()
       )
       .query(async ({ ctx, input }) => {
         return await listOfferingsPaged(DEFAULT_CHURCH_ID, {
-          limit: input?.limit ?? 50,
+          limit: input?.limit ?? DEFAULT_LEDGER_PAGE_SIZE,
           cursor: input?.cursor,
           fromDate: input?.fromDate,
           toDate: input?.toDate,
@@ -1075,7 +1077,7 @@ export const appRouter = router({
             fundId: z.number().int().positive().optional(),
             category: offeringCategory.optional(),
             donorMemberId: z.number().int().positive().optional(),
-            search: z.string().trim().optional(),
+            search: ledgerSearchSchema,
           })
           .optional()
       )
@@ -1270,7 +1272,7 @@ export const appRouter = router({
             toDate: z.coerce.date().optional(),
             fundId: z.number().int().positive().optional(),
             category: expenseCategory.optional(),
-            search: z.string().trim().optional(),
+            search: ledgerSearchSchema,
           })
           .optional()
       )
@@ -1292,7 +1294,7 @@ export const appRouter = router({
             toDate: z.coerce.date().optional(),
             fundId: z.number().int().positive().optional(),
             category: expenseCategory.optional(),
-            search: z.string().trim().optional(),
+            search: ledgerSearchSchema,
           })
           .optional()
       )
@@ -1309,24 +1311,19 @@ export const appRouter = router({
       .input(
         z
           .object({
-            limit: z.number().int().min(1).max(200).default(50),
-            cursor: z
-              .object({
-                date: z.coerce.date(),
-                id: z.number().int().positive(),
-              })
-              .optional(),
+            limit: ledgerLimitSchema,
+            cursor: ledgerCursorSchema.optional(),
             fromDate: z.coerce.date().optional(),
             toDate: z.coerce.date().optional(),
             fundId: z.number().int().positive().optional(),
             category: expenseCategory.optional(),
-            search: z.string().trim().optional(),
+            search: ledgerSearchSchema,
           })
           .optional()
       )
       .query(async ({ input }) => {
         return await listExpensesPaged(DEFAULT_CHURCH_ID, {
-          limit: input?.limit ?? 50,
+          limit: input?.limit ?? DEFAULT_LEDGER_PAGE_SIZE,
           cursor: input?.cursor,
           fromDate: input?.fromDate,
           toDate: input?.toDate,
@@ -1343,7 +1340,7 @@ export const appRouter = router({
             toDate: z.coerce.date().optional(),
             fundId: z.number().int().positive().optional(),
             category: expenseCategory.optional(),
-            search: z.string().trim().optional(),
+            search: ledgerSearchSchema,
           })
           .optional()
       )
@@ -1514,7 +1511,7 @@ export const appRouter = router({
             toDate: z.coerce.date().optional(),
             fundId: z.number().int().positive().optional(),
             type: z.enum(["all", "income", "expense"]).default("all"),
-            search: z.string().trim().optional(),
+            search: ledgerSearchSchema,
           })
           .optional()
       )
@@ -1532,25 +1529,19 @@ export const appRouter = router({
       .input(
         z
           .object({
-            limit: z.number().int().min(1).max(200).default(50),
-            cursor: z
-              .object({
-                date: z.coerce.date(),
-                id: z.number().int().positive(),
-                type: z.enum(["income", "expense"]),
-              })
-              .optional(),
+            limit: ledgerLimitSchema,
+            cursor: transactionCursorSchema.optional(),
             fromDate: z.coerce.date().optional(),
             toDate: z.coerce.date().optional(),
             fundId: z.number().int().positive().optional(),
             type: z.enum(["all", "income", "expense"]).default("all"),
-            search: z.string().trim().optional(),
+            search: ledgerSearchSchema,
           })
           .optional()
       )
       .query(async ({ ctx, input }) => {
         return await listTransactionsPaged(DEFAULT_CHURCH_ID, {
-          limit: input?.limit ?? 50,
+          limit: input?.limit ?? DEFAULT_LEDGER_PAGE_SIZE,
           cursor: input?.cursor,
           fromDate: input?.fromDate,
           toDate: input?.toDate,
@@ -1568,7 +1559,7 @@ export const appRouter = router({
             toDate: z.coerce.date().optional(),
             fundId: z.number().int().positive().optional(),
             type: z.enum(["all", "income", "expense"]).default("all"),
-            search: z.string().trim().optional(),
+            search: ledgerSearchSchema,
           })
           .optional()
       )

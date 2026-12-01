@@ -1,22 +1,21 @@
 import React, { useState } from "react";
 import { useLocation, useParams } from "wouter";
+import { keepPreviousData } from "@tanstack/react-query";
+import { useLedgerUrlState } from "@/hooks/useLedgerUrlState";
+import { LEDGER_PAGE_SIZES } from "@shared/ledgerPaging";
+import { FUND_DETAIL_URL_SPEC } from "@/lib/ledgerSpecs";
 import { trpc } from "@/lib/trpc";
 import { AppLayout } from "@/components/layout/AppLayout";
 import {
   BackLink,
   EmptyState,
+  ErrorState,
+  LedgerPagination,
   LoadingSkeleton,
   MoneyDisplay,
   StatusBadge,
 } from "@/components/common/CommonUI";
-import {
-  ChevronLeft,
-  ChevronRight,
-  Download,
-  Loader2,
-  Plus,
-  Wallet,
-} from "lucide-react";
+import { Download, Loader2, Plus, Wallet } from "lucide-react";
 import { toast } from "sonner";
 import { formToast } from "@/lib/formFeedback";
 import { formatThaiDate } from "@/lib/format";
@@ -44,16 +43,17 @@ export default function FundDetail() {
   const hasValidFundId = Number.isInteger(fundId) && fundId > 0;
   const [isExporting, setIsExporting] = useState(false);
 
-  // Pagination state (cursor-based)
-  const [cursor, setCursor] = useState<{
-    date: Date | string;
-    type: "income" | "expense";
-    id: number;
-  } | null>(null);
-  const [cursorHistory, setCursorHistory] = useState<
-    ({ date: Date | string; type: "income" | "expense"; id: number } | null)[]
-  >([]);
-  const [pageIndex, setPageIndex] = useState(0);
+  // Page size and cursor live in the URL. A cursor is tied to this fund.
+  const {
+    size,
+    cursor,
+    pageIndex,
+    hasPrev,
+    setSize,
+    nextPage,
+    prevPage,
+    firstPage,
+  } = useLedgerUrlState(FUND_DETAIL_URL_SPEC, `fund:${params.id}`);
 
   const { data: accounts, isLoading } = trpc.finance.accounts.useQuery(
     undefined,
@@ -61,49 +61,50 @@ export default function FundDetail() {
   );
 
   // 1. Server-side Summary for this Fund
-  const { data: summaryData, isLoading: loadingSummary } =
-    trpc.transactions.summary.useQuery(
-      { fundId },
-      { enabled: hasValidFundId, retry: false }
-    );
+  const {
+    data: summaryData,
+    isLoading: loadingSummary,
+    isError: isSummaryError,
+    isPlaceholderData: summaryIsPlaceholder,
+  } = trpc.transactions.summary.useQuery(
+    { fundId },
+    { enabled: hasValidFundId, retry: false, placeholderData: keepPreviousData }
+  );
 
   // 2. Server-side Cursor Paginated Transactions for this Fund
-  const { data: pagedData, isLoading: loadingPaged } =
-    trpc.transactions.paged.useQuery(
-      {
-        fundId,
-        limit: 50,
-        cursor: cursor ?? undefined,
-      },
-      { enabled: hasValidFundId, retry: false }
-    );
+  const {
+    data: pagedData,
+    isError: isPagedError,
+    isPlaceholderData: pagedIsPlaceholder,
+    refetch,
+  } = trpc.transactions.paged.useQuery(
+    {
+      fundId,
+      limit: size,
+      // The spec for this page makes every cursor carry its `type`.
+      cursor:
+        (cursor as {
+          date: Date;
+          id: number;
+          type: "income" | "expense";
+        } | null) ?? undefined,
+    },
+    { enabled: hasValidFundId, retry: false, placeholderData: keepPreviousData }
+  );
+  const isUpdating = pagedIsPlaceholder || summaryIsPlaceholder;
 
   const fund = accounts?.find(account => account.id === fundId);
   const fundTransactions = pagedData?.items ?? [];
   const hasMore = pagedData?.hasMore ?? false;
 
-  const totalIncome = summaryData?.totalIncome ?? 0;
-  const totalExpense = summaryData?.totalExpense ?? 0;
-  const incomeCount = summaryData?.incomeCount ?? 0;
-  const expenseCount = summaryData?.expenseCount ?? 0;
+  // A figure is shown only when it is known. It never shows ฿0 for "unknown".
+  const summaryReady =
+    summaryData !== undefined && !summaryIsPlaceholder && !isSummaryError;
+  const totalIncome = summaryReady ? summaryData.totalIncome : null;
+  const totalExpense = summaryReady ? summaryData.totalExpense : null;
+  const incomeCount = summaryReady ? summaryData.incomeCount : null;
+  const expenseCount = summaryReady ? summaryData.expenseCount : null;
   const totalCount = summaryData?.totalCount ?? 0;
-
-  const handleNextPage = () => {
-    if (pagedData?.nextCursor) {
-      setCursorHistory(prev => [...prev, cursor]);
-      setCursor(pagedData.nextCursor);
-      setPageIndex(prev => prev + 1);
-    }
-  };
-
-  const handlePrevPage = () => {
-    if (cursorHistory.length > 0) {
-      const prevCursor = cursorHistory[cursorHistory.length - 1];
-      setCursorHistory(prev => prev.slice(0, -1));
-      setCursor(prevCursor);
-      setPageIndex(prev => Math.max(0, prev - 1));
-    }
-  };
 
   const handleExportStatement = async () => {
     if (!fund) return;
@@ -241,7 +242,9 @@ export default function FundDetail() {
               <div className="text-right sm:text-left sm:mt-1">
                 <MoneyDisplay amount={totalIncome} type="income" size="lg" />
                 <p className="text-xs font-medium text-ink-3 mt-1">
-                  จาก {incomeCount.toLocaleString()} รายการถวาย
+                  จาก{" "}
+                  {incomeCount === null ? "—" : incomeCount.toLocaleString()}{" "}
+                  รายการถวาย
                 </p>
               </div>
             </div>
@@ -252,7 +255,9 @@ export default function FundDetail() {
               <div className="text-right sm:text-left sm:mt-1">
                 <MoneyDisplay amount={totalExpense} type="expense" size="lg" />
                 <p className="text-xs font-medium text-ink-3 mt-1">
-                  จาก {expenseCount.toLocaleString()} รายการเบิกจ่าย
+                  จาก{" "}
+                  {expenseCount === null ? "—" : expenseCount.toLocaleString()}{" "}
+                  รายการเบิกจ่าย
                 </p>
               </div>
             </div>
@@ -265,13 +270,22 @@ export default function FundDetail() {
               รายการเดินบัญชีกองทุน ({totalCount.toLocaleString()})
             </h2>
           </div>
-          {fundTransactions.length === 0 ? (
+          {isPagedError ? (
+            <ErrorState
+              title="โหลดรายการเดินบัญชีไม่สำเร็จ"
+              description="ลองใหม่อีกครั้ง หากยังไม่สำเร็จให้กลับไปหน้าแรกของรายการ"
+              onRetry={() => (cursor ? firstPage() : void refetch())}
+            />
+          ) : fundTransactions.length === 0 ? (
             <EmptyState
               title="ยังไม่มีข้อมูลกิจกรรม"
               description="ยังไม่มีรายการถวายหรือรายจ่ายที่ผูกกับกองทุนนี้"
             />
           ) : (
-            <div className="divide-y divide-line">
+            <div
+              className={`divide-y divide-line transition-opacity ${isUpdating ? "opacity-60" : ""}`}
+              aria-busy={isUpdating}
+            >
               {fundTransactions.map(tx => (
                 <div
                   key={tx.id}
@@ -308,35 +322,19 @@ export default function FundDetail() {
             </div>
           )}
 
-          {/* Pagination Controls */}
-          {totalCount > 0 && (
-            <div className="flex flex-col sm:flex-row items-center justify-between gap-3 pt-4 border-t border-line text-xs font-medium text-ink-2">
-              <div>
-                แสดงหน้า {pageIndex + 1} (จากทั้งหมด{" "}
-                {totalCount.toLocaleString()} รายการ)
-              </div>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  disabled={pageIndex === 0 || loadingPaged}
-                  onClick={handlePrevPage}
-                  className="btn-secondary min-h-10 px-3 py-1.5 text-xs disabled:opacity-40 disabled:cursor-not-allowed inline-flex items-center gap-1"
-                >
-                  <ChevronLeft className="size-4" />
-                  <span>ก่อนหน้า</span>
-                </button>
-                <button
-                  type="button"
-                  disabled={!hasMore || loadingPaged}
-                  onClick={handleNextPage}
-                  className="btn-secondary min-h-10 px-3 py-1.5 text-xs disabled:opacity-40 disabled:cursor-not-allowed inline-flex items-center gap-1"
-                >
-                  <span>ถัดไป</span>
-                  <ChevronRight className="size-4" />
-                </button>
-              </div>
-            </div>
-          )}
+          <LedgerPagination
+            pageIndex={pageIndex}
+            totalCount={totalCount}
+            hasPrev={hasPrev}
+            hasNext={hasMore}
+            loading={isUpdating}
+            pageSize={size}
+            pageSizes={LEDGER_PAGE_SIZES}
+            onPageSizeChange={setSize}
+            onPrev={prevPage}
+            onNext={() => nextPage(pagedData?.nextCursor)}
+            className="border-t border-line pt-4"
+          />
         </section>
       </div>
     </AppLayout>

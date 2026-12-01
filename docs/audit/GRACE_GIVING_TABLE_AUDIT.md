@@ -254,3 +254,48 @@ Critical = 0 เพราะไม่พบหลักฐานว่ายอ�
 - **F-22 (High, แก้แล้วใน Phase B):** `Expenses.tsx` การ์ด "หมวดที่ใช้จ่ายมากที่สุด" คำนวณจากแถวของหน้าปัจจุบัน (≤50) แต่ข้อความระบุ "ของรายจ่ายในช่วงที่เลือก". เมื่อมีรายจ่ายเกิน 1 หน้า เปอร์เซ็นต์และชื่อหมวดอาจไม่ตรงกับทั้งช่วง. แก้เฉพาะถ้อยคำเป็น "ในหน้านี้". ไม่เปลี่ยนการคำนวณ. (การคำนวณทั้งช่วงที่ DB เป็นงานแยก ต้องเพิ่ม Procedure.)
 - **F-23 (Medium):** `FundDetail.tsx:72-102` ใช้ `transactions.paged` พร้อมตัวจัดการ Cursor ของตัวเอง (`cursorHistory`) ไม่ใช้ `useCursorPagination`. เป็นตารางที่ 4 ที่ใช้ Server Pagination. ต้องรับ T-02 และ T-04 ด้วย.
 - **จำนวนรวมใหม่:** Critical 0, High 6, Medium 11, Low 6 = 23.
+
+## 10. Phase C — status and privacy review (2026-12-01)
+
+### Findings closed in Phase C
+
+| ID | สถานะ | หมายเหตุ |
+|---|---|---|
+| F-03 URL State | แก้แล้ว | Transactions, Offerings, Expenses, FundDetail, Members, Counting |
+| F-08 Page size | แก้แล้ว | Default 20. ตัวเลือก 20/50/100. Server รับสูงสุด 100 |
+| F-12 คีย์ลัด | แก้แล้ว | `/` และ `Esc` ใน `FilterBar` และช่องค้นหาของ Counting |
+| F-16 Debounce | แก้แล้ว | 250 ms |
+| F-23 FundDetail | แก้แล้ว | ใช้ Hook, `keepPreviousData`, ตัวแบ่งหน้า และ Error State เดียวกับ Ledger |
+| F-09 Empty state | ขยายแล้ว | เพิ่ม "ล้างตัวกรอง" ใน Members และ Counting |
+
+### Cursor: Client และ Server
+
+- **Server** (`shared/ledgerPaging.ts`, ใช้ใน `routers.ts` ของ 3 Procedure `paged`): `limit` 1–100, `id` เป็นจำนวนเต็ม 1–2,147,483,647, `date` ต้องเป็นวันที่จริงช่วงปี 2000 ถึงปัจจุบัน+366 วัน, `type` ต้องเป็น `income` หรือ `expense`, คำค้นไม่เกิน 100 ตัวอักษร. ค่าผิดตอบ `BAD_REQUEST` (test: `server/ledger.paging.validation.test.ts`, 55 test).
+- **Client** (`client/src/lib/ledgerUrl.ts`): ตรวจ Cursor ด้วย Schema เดียวกัน และตรวจ "Context Tag" ที่ผูกกับคำค้น, Filter, ขนาดหน้า (และกองทุนในหน้า FundDetail). Cursor ที่สร้างไว้สำหรับ Filter อื่นถูกทิ้งก่อนส่ง Query แล้ว URL ถูกแก้ให้ไม่มี `cursor`.
+- **ข้อจำกัดที่ต้องรู้:** Server ไม่มีสถานะ จึงตรวจ "Context" ของ Cursor ไม่ได้. Cursor ข้าม Filter ที่ส่งตรงมาที่ API จะได้ผลแบบ Keyset ที่ถูกต้องตาม Filter ที่ส่งมา และไม่เปิดข้อมูลเกินสิทธิ์ (สิทธิ์ตรวจทุกคำขอ). การป้องกัน "ข้าม Context" จึงเป็นการป้องกันความถูกต้องของหน้าจอ ไม่ใช่มาตรการความปลอดภัย. Context Tag ไม่ใช่ลายเซ็น ใครก็สร้างได้.
+- **"Expired Cursor":** Keyset Cursor ไม่หมดอายุ. แถวที่ถูก Void หลังสร้าง Cursor ไม่ทำให้ตำแหน่งผิด. การหมดอายุที่เป็นไปได้คือ Cursor เก่าที่ตกอยู่นอกช่วง `date` ที่ยอมรับ ซึ่งถูกปฏิเสธเหมือน Cursor ผิดรูป.
+
+### Back / Forward / Refresh
+
+- ค้นหา: แทนที่รายการประวัติ (Replace) หลังหยุดพิมพ์ 250 ms. Back ไม่เดินทีละตัวอักษร. ล้างกล่องค้นหามีผลทันที.
+- Filter, ช่วงเวลา, ขนาดหน้า, หน้าถัดไป: เพิ่มรายการประวัติ (Push). Back คืนมุมมองก่อนหน้า. Forward ทำซ้ำ. ทุกการเปลี่ยน Filter, ค้นหา, ขนาดหน้า ล้าง Cursor ในขั้นเดียวกัน (test: `ledgers.urlstate.test.tsx`).
+- ปุ่ม "ก่อนหน้า": เรียก Back ของ Browser เมื่อหน้านี้เปิดผ่านปุ่ม "ถัดไป". ถ้าเปิดมาจากลิงก์ที่มี Cursor จะไปหน้าแรกและไม่แสดงเลขหน้า (เพราะเลขหน้าไม่รู้).
+
+### Privacy review ของ URL
+
+| ประเด็น | หลักฐาน | ผล |
+|---|---|---|
+| ข้อมูลใน URL | `ledgerUrl.ts`: เขียนเฉพาะ `q`, ค่า Filter ในรายการ, `size`, `cursor`. Test ยืนยันว่า Key อื่นไม่ถูกเขียน. Cursor = วันที่ + เลขแถว + ชนิด + Tag. ไม่มีชื่อ จำนวนเงิน หรือรหัสสมาชิก | ข้อมูลส่วนบุคคลมีได้เฉพาะ `q` ที่ผู้ใช้พิมพ์เอง ตามที่อนุมัติ |
+| Analytics | `grep` ใน `client/index.html`, `client/src`, `package.json` ไม่พบ GA, GTM, Umami, Plausible, PostHog, Mixpanel, Sentry, Hotjar, Clarity, LogRocket, `@vercel/analytics`, `speed-insights`. `index.html` โหลดเฉพาะ `/theme-init.js` และ `/src/main.tsx` | ไม่มีตัวส่ง URL ไปบริการภายนอกใน Source |
+| Referrer | `vercel.json`: `Referrer-Policy: strict-origin-when-cross-origin`. ลิงก์ภายนอก (`target="_blank"`) ใช้ `rel="noopener noreferrer"` เกือบทุกจุด. รูปภายนอกบางจุดใช้ `referrerPolicy="no-referrer"` | คำขอข้ามต้นทางส่งเฉพาะ Origin ไม่ส่ง Path หรือ Query. **ไม่ได้ตรวจ** `NewExpense.tsx:635` และ `MemberFeed.tsx:370` (มี `target="_blank"` แต่ `grep` ไม่เห็น `rel` ในบรรทัดที่ตรวจ) — ค่า Policy ระดับเว็บยังคุมอยู่ |
+| Server log ในแอป | `grep` ใน `server/`: ไม่มี `morgan` และไม่มีโค้ดที่ Log `req.url`/`originalUrl`. `createExpressMiddleware` ไม่ตั้ง `onError` | แอปไม่ Log URL หรือ Input ของ tRPC |
+| Log ของแพลตฟอร์ม (Vercel) | **ตรวจไม่ได้จาก Source.** โดยทั่วไปแพลตฟอร์มบันทึก Path และ Query ของคำขอ. การเปิดหน้า `/transactions?q=ชื่อ` (Refresh หรือเปิดลิงก์) ทำให้คำค้นปรากฏใน Request Log ของหน้า HTML. **ก่อน Phase C ก็เป็นอยู่แล้ว** เพราะ `/api/trpc/transactions.paged?input=…` เป็น GET ที่มีคำค้นอยู่ใน Query | ความเสี่ยงใหม่คือคำค้นอยู่ในประวัติ Browser, ในลิงก์ที่แชร์ และใน Log หน้า HTML เพิ่มจากเดิม. ต้องให้เจ้าของระบบตรวจ Log Retention ของ Vercel. ไม่ได้อ่าน Log จริงเพราะอาจมีข้อมูลบุคคล |
+| การเข้ารหัส | Cursor เป็น Base64URL | **ไม่ใช่มาตรการความปลอดภัย** ใครก็ถอดได้. ใช้เพื่อให้ URL สั้นและปลอดภัยต่อตัวอักษรพิเศษเท่านั้น |
+
+คำแนะนำ: ถ้าไม่ต้องการให้ชื่อบุคคลอยู่ใน URL ให้ปิดการเก็บ `q` ใน URL ของ Transactions และ Offerings (ตั้ง `q` ให้ไม่ถูกเขียนใน Hook) แล้วเก็บ Filter อื่นไว้. ตอนนี้ยังเปิดตามที่อนุมัติ.
+
+### ข้อจำกัดที่ยังเหลือหลัง Phase C
+
+- ไม่ได้เปิดหน้าจริงใน Browser (ต้องล็อกอิน). การทดสอบใช้ jsdom กับ `window.history` จริง.
+- `useUnsavedChanges.ts:76,94` เรียก `history.pushState(null, "", location.href)` ขณะฟอร์มมีการแก้ไขที่ยังไม่บันทึก. หน้า Ledger ไม่ใช้ Hook นี้ในหน้าเดียวกัน จึงไม่ชนกับตัวนับหน้า. ยังไม่ได้ทดสอบ Flow ที่ผู้ใช้เปิดฟอร์มจากหน้า Ledger แล้วกด Back.
+- ไม่ได้ทำ Sorting (T-18), `staleTime`/Prefetch (T-13), Index (T-09).

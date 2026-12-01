@@ -65,7 +65,7 @@ vi.mock("@/lib/trpc", () => {
           data: {
             items: [item],
             hasMore: true,
-            nextCursor: { date: "2026-01-01", id: 9 },
+            nextCursor: { date: "2026-01-01", id: 9, type: "income" },
           },
           isLoading: false,
           isError: false,
@@ -126,6 +126,8 @@ describe.each(pages)("%s search debounce", (_name, Page, ns) => {
 
   beforeEach(() => {
     vi.useFakeTimers();
+    // The search lives in the URL, so every test starts from a clean address.
+    window.history.replaceState(null, "", "/");
     for (const k of Object.keys(calls)) delete calls[k];
     exportFetch.mockReset();
     exportFetch.mockReturnValue(new Promise(() => {}));
@@ -137,7 +139,7 @@ describe.each(pages)("%s search debounce", (_name, Page, ns) => {
     const before = paged().length;
     type("ก");
     expect(screen.getByRole("searchbox")).toHaveValue("ก");
-    wait(299);
+    wait(249);
     expect(paged().some(c => c.search === "ก")).toBe(false);
     expect(paged().length).toBe(before + 1); // only the re-render, old search
     wait(1);
@@ -209,7 +211,7 @@ describe.each(pages)("%s search debounce", (_name, Page, ns) => {
     it("is disabled immediately and for the whole debounce window", () => {
       type("abc");
       expect(exportButton()).toBeDisabled();
-      wait(299);
+      wait(249);
       expect(exportButton()).toBeDisabled();
     });
 
@@ -226,13 +228,12 @@ describe.each(pages)("%s search debounce", (_name, Page, ns) => {
       expect(exportButton()).toBeEnabled();
     });
 
-    it("clearing the search disables export until the clear is applied", () => {
+    it("clearing the search applies at once and keeps export enabled", () => {
       type("abc");
       wait(300);
       type("");
-      expect(exportButton()).toBeDisabled();
-      wait(300);
       expect(exportButton()).toBeEnabled();
+      expect(paged().at(-1)?.search).toBeUndefined();
     });
 
     it("exports with the effective search, then stays disabled while exporting", () => {

@@ -19,6 +19,10 @@ import {
   sum,
   type SQL,
 } from "drizzle-orm";
+import {
+  DEFAULT_LEDGER_PAGE_SIZE,
+  MAX_LEDGER_PAGE_SIZE,
+} from "@shared/ledgerPaging";
 import { drizzle } from "drizzle-orm/postgres-js";
 import postgres from "postgres";
 import {
@@ -848,7 +852,10 @@ export async function listOfferingsPaged(
   const db = await getDb();
   if (!db) return { items: [], nextCursor: null, hasMore: false };
 
-  const limit = Math.min(Math.max(opts.limit ?? 50, 1), 200);
+  const limit = Math.min(
+    Math.max(opts.limit ?? DEFAULT_LEDGER_PAGE_SIZE, 1),
+    MAX_LEDGER_PAGE_SIZE
+  );
   const conditions = buildOfferingConditions(churchId, opts);
 
   const rows = await db
@@ -1403,7 +1410,10 @@ export async function listExpensesPaged(
   const db = await getDb();
   if (!db) return { items: [], nextCursor: null, hasMore: false };
 
-  const limit = Math.min(Math.max(opts.limit ?? 50, 1), 200);
+  const limit = Math.min(
+    Math.max(opts.limit ?? DEFAULT_LEDGER_PAGE_SIZE, 1),
+    MAX_LEDGER_PAGE_SIZE
+  );
   const conditions = buildExpenseConditions(churchId, opts);
 
   const rows = await db
@@ -1645,7 +1655,10 @@ export async function listTransactionsPaged(
   const db = await getDb();
   if (!db) return { items: [], nextCursor: null, hasMore: false };
 
-  const limit = Math.min(Math.max(opts.limit ?? 50, 1), 200);
+  const limit = Math.min(
+    Math.max(opts.limit ?? DEFAULT_LEDGER_PAGE_SIZE, 1),
+    MAX_LEDGER_PAGE_SIZE
+  );
   const type = opts.type ?? "all";
   const funds = await listFinanceAccounts(churchId);
   const fundMap = new Map<number, string>();
