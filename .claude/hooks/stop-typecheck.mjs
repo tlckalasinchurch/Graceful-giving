@@ -22,10 +22,18 @@ const changed = git(["status", "--porcelain", "--untracked-files=all"])
 if (changed.length === 0) process.exit(0);
 
 // Skip the 15-second run when nothing changed since the last passing check.
-const fingerprint = createHash("sha1")
+// `git diff HEAD` leaves out untracked files, so their contents are hashed too.
+const hash = createHash("sha1")
   .update(changed.join("\n"))
-  .update(git(["diff", "HEAD", "--", "*.ts", "*.tsx"]))
-  .digest("hex");
+  .update(git(["diff", "HEAD", "--", "*.ts", "*.tsx", "*.mts", "*.cts"]));
+for (const f of git(["ls-files", "--others", "--exclude-standard", "-z"])
+  .split("\0")
+  .filter(f => /\.(ts|tsx|mts|cts)$/.test(f))) {
+  try {
+    hash.update(f).update(readFileSync(path.join(root, f)));
+  } catch {}
+}
+const fingerprint = hash.digest("hex");
 const cacheFile = path.join(
   os.tmpdir(),
   `claude-typecheck-${createHash("sha1").update(root).digest("hex").slice(0, 12)}.txt`
